@@ -53,6 +53,19 @@ global TestTooltipHwnd := 0
 global TestTranslateHotkeyCount := 0
 global TestSpeakHotkeyCount := 0
 
+if A_Args[1] = "--screen-text-target" {
+    targetGui := Gui("+AlwaysOnTop", "YiDu screen text test")
+    targetGui.AddButton("w190", "取字测试 Alpha")
+    targetGui.AddEdit("w190 r3", "First line`n编辑框内容 Beta`nLast line")
+    targetGui.AddEdit("w190 Password", "protected")
+    DllCall("LoadLibraryW", "Str", "Msftedit.dll", "Ptr")
+    richTarget := targetGui.AddCustom("ClassRICHEDIT50W w190 h65 +0x1004")
+    ControlSetText("Line one`r`nRich document`r`nLine three", richTarget.Hwnd)
+    targetGui.Show("x30 y30")
+    SetTimer(ExitApp, -30000)
+    return
+}
+
 OnError((err, *) => (FileAppend("FAIL: " err.Message " " err.Stack Chr(10), "*"), ExitApp(1)))
 DetectHiddenWindows(true)
 
@@ -180,6 +193,7 @@ AssertTrayOrganization()
 {
     global CONFIG
     labels := ["翻译`t" . FormatHotkey(CONFIG.Hotkey), "朗读`t" . FormatHotkey(CONFIG.SpeakHotkey),
+        "屏幕取字`t" . FormatHotkey(CONFIG.ScreenTextHotkey),
         "暂停朗读", "停止朗读", "", "设置", "打开数据目录", "关于译读", "", "退出"]
     Assert(DllCall("GetMenuItemCount", "Ptr", A_TrayMenu.Handle, "Int") = labels.Length, "Compact root menu")
     for index, label in labels
@@ -187,7 +201,7 @@ AssertTrayOrganization()
         if label != ""
             Assert(MenuItemPosition(A_TrayMenu, label) = index - 1, "Root item order: " . label)
     }
-    Assert(!DllCall("GetSubMenu", "Ptr", A_TrayMenu.Handle, "Int", 5, "Ptr"), "Settings is a direct command")
+    Assert(!DllCall("GetSubMenu", "Ptr", A_TrayMenu.Handle, "Int", MenuItemPosition(A_TrayMenu, "设置"), "Ptr"), "Settings is a direct command")
     Assert(A_TrayMenu.Default = labels[1] && A_TrayMenu.ClickCount = 1, "Default tray action remains translate")
 }
 
@@ -362,7 +376,7 @@ TestHotkeySettings()
     configBefore := FileRead(CONFIG_PATH)
     CONFIG.Hotkey := "^!F7"
     CONFIG.SpeakHotkey := "^!F8"
-    WriteHotkeyConfig(CONFIG.Hotkey, CONFIG.SpeakHotkey)
+    WriteSettingsConfig(Map("Hotkey", CONFIG.Hotkey, "SpeakHotkey", CONFIG.SpeakHotkey))
     SetupTrayMenu()
     SetConfiguredHotkeysEnabled(true)
     try
@@ -405,19 +419,24 @@ TestHotkeySettings()
             && IniRead(CONFIG_PATH, "Settings", "Hotkey") = "^!F7", "Validation failures preserve runtime and disk settings")
 
         dialog.SpeechHotkey := "^!F10"
+        dialog.ScreenTextHotkey := "!^F10"
+        Assert(!SaveSettings(dialog) && InStr(dialog.ErrorText.Text, "屏幕取字"), "Screen text binding conflicts with speech")
+        dialog.ScreenTextHotkey := "^!F15"
         Assert(SaveSettings(dialog) && !IsObject(SettingsDialog), "Save applies and closes window")
         Assert(CONFIG.Hotkey = "^!F9" && CONFIG.SpeakHotkey = "^!F10", "Saved shortcuts immediately active")
         Assert(IniRead(CONFIG_PATH, "Settings", "SpeakHotkey") = "^!F10"
-            && IniRead(CONFIG_PATH, "Other", "Example") = "preserved", "Both shortcuts persisted without losing other settings")
+            && IniRead(CONFIG_PATH, "Settings", "ScreenTextHotkey") = "^!F15"
+            && IniRead(CONFIG_PATH, "Other", "Example") = "preserved", "Shortcuts persisted without losing other settings")
         Assert(MenuItemPosition(A_TrayMenu, "翻译`t" . FormatHotkey(CONFIG.Hotkey)) = 0
             && InStr(A_IconTip, FormatHotkey(CONFIG.SpeakHotkey)), "Tray labels and tooltip updated")
         TriggerTestHotkeys("^!{F9}^!{F10}")
         Assert(TestTranslateHotkeyCount = 1 && TestSpeakHotkeyCount = 1, "New shortcuts dispatch correct live actions (translate=" . TestTranslateHotkeyCount . ", speech=" . TestSpeakHotkeyCount . ")")
+        TestScreenTextCapture()
 
-        ApplyHotkeySettings("^!F11", "^!F12")
+        ApplyHotkeySettings(Map("Hotkey", "^!F11", "SpeakHotkey", "^!F12", "ScreenTextHotkey", "^!F15"))
         TriggerTestHotkeys("^!{F9}^!{F10}")
         Assert(TestTranslateHotkeyCount = 1 && TestSpeakHotkeyCount = 1, "Old bindings are disabled")
-        ApplyHotkeySettings("^!F12", "^!F11")
+        ApplyHotkeySettings(Map("Hotkey", "^!F12", "SpeakHotkey", "^!F11", "ScreenTextHotkey", "^!F15"))
         TriggerTestHotkeys("^!{F12}")
         Assert(TestTranslateHotkeyCount = 2 && TestSpeakHotkeyCount = 1, "Swapping bindings preserves translation action")
         TriggerTestHotkeys("^!{F11}")
@@ -427,7 +446,7 @@ TestHotkeySettings()
         dialog := SettingsDialog
         RestoreHotkeyDefaults(dialog)
         Assert(dialog.TranslationHotkey = "^F1" && dialog.SpeechHotkey = "^F2"
-            && CONFIG.Hotkey = "^!F12", "Restore defaults stays pending until save")
+            && dialog.ScreenTextHotkey = "^F3" && CONFIG.Hotkey = "^!F12", "Restore defaults stays pending until save")
         CloseSettings(dialog)
         Assert(CONFIG.Hotkey = "^!F12" && IniRead(CONFIG_PATH, "Settings", "Hotkey") = "^!F12", "Cancel discards pending defaults")
 
@@ -461,11 +480,141 @@ TestHotkeySettings()
         SetConfiguredHotkeysEnabled(false)
         CONFIG.Hotkey := oldTranslation
         CONFIG.SpeakHotkey := oldSpeech
+        CONFIG.ScreenTextHotkey := "^F3"
         FileSetAttrib("-R", CONFIG_PATH)
         FileDelete(CONFIG_PATH)
         FileAppend(configBefore, CONFIG_PATH, "UTF-8")
         SetupTrayMenu()
     }
+}
+
+TestScreenTextCapture()
+{
+    global ScreenTextGui, CONFIG
+    global TestConsent, TestTranslationTransport, ActiveTranslationRequest, ResultView, SpeechSession, SpeechBusy
+    saved := ClipboardAll()
+    cursor := Buffer(8)
+    DllCall("GetPhysicalCursorPos", "Ptr", cursor)
+    Run(QuoteCommandArgument(A_AhkPath) " " QuoteCommandArgument(A_ScriptFullPath) " --screen-text-target", , , &pid)
+    try {
+        hwnd := WinWait("YiDu screen text test ahk_pid " pid, , 4)
+        Assert(hwnd, "Screen text fixture is ready")
+        target := "ahk_id " hwnd
+        Assert(WinWaitActive(target, , 4), "Screen text fixture is visible before pointing")
+        A_Clipboard := "original"
+        PointAtTestControl("Button1", target)
+        ; The UIA proxy can become available shortly after the native window is visible.
+        deadline := A_TickCount + 2000
+        while A_TickCount < deadline {
+            try {
+                if ReadScreenTextAtPoint(ScreenTextCursorPoint()).Text == "取字测试 Alpha"
+                    break
+            }
+            Sleep(20)
+        }
+        TriggerTestHotkeys("^!{F15}")
+        WaitForScreenTextCapture()
+        Assert(IsObject(ScreenTextGui) && ScreenTextGui.Element("text").Value == "取字测试 Alpha",
+            "Hotkey reads the external button")
+        Assert(A_Clipboard = "original" && ScreenTextGui.Element("copy").Enabled, "Capture preserves clipboard")
+        firstWindow := ScreenTextGui
+        ScreenTextGui.Dispatch("copy")
+        Assert(A_Clipboard == "取字测试 Alpha", "Copy uses captured text")
+
+        menuLabel := "屏幕取字`t" FormatHotkey(CONFIG.ScreenTextHotkey)
+        DispatchSettingsCommand(A_TrayMenu, menuLabel)
+        UpdateScreenTextOutline()
+        outlineHwnd := ScreenTextPicker.Outline.Hwnd
+        Assert(DllCall("IsWindowVisible", "Ptr", outlineHwnd), "Tray picker shows a target outline")
+        buttonBounds := ScreenTextPicker.Bounds
+        PointAtTestControl("Edit1", target)
+        UpdateScreenTextOutline()
+        Assert(ScreenTextPicker.Bounds != buttonBounds && WinActive("ahk_id " outlineHwnd) = 0, "Outline follows target without activation")
+        region := DllCall("CreateRectRgn", "Int", 0, "Int", 0, "Int", 0, "Int", 0, "Ptr")
+        try {
+            DllCall("GetWindowRgn", "Ptr", outlineHwnd, "Ptr", region)
+            Assert(DllCall("PtInRegion", "Ptr", region, "Int", 1, "Int", 15)
+                && !DllCall("PtInRegion", "Ptr", region, "Int", 15, "Int", 15), "Only the outline is painted")
+        } finally DllCall("DeleteObject", "Ptr", region)
+        previousCapture := ScreenTextGui.Capture
+        SendRecordedHotkey("{Enter}")
+        WaitForScreenTextCapture(previousCapture)
+        Assert(!DllCall("IsWindow", "Ptr", outlineHwnd), "Confirm dismisses the outline")
+        output := ScreenTextGui.Element("text")
+        Assert(ScreenTextGui = firstWindow && output.Value == "编辑框内容 Beta", "Tray pick reads the pointed line: " output.Value)
+        Assert(ScreenTextGui.Element("scope").Visible && !ScreenTextGui.Capture.HasOwnProp("FullText"), "Full text is loaded on demand")
+        DispatchInputButton(ScreenTextGui.Element("scope"))
+        Assert(output.Value == "First line`n编辑框内容 Beta`nLast line", "Expand reads the complete document: " output.Value)
+        output.Select(17, 21)
+        selected := SubStr(output.Value, 18, 4)
+        TestConsent := false
+        ScreenTextGui.Dispatch("translate")
+        ScreenTextGui.Dispatch("speak")
+        Assert(!IsObject(ActiveTranslationRequest) && !SpeechBusy, "Result actions respect offline consent")
+        TestConsent := true
+        TestTranslationTransport := TestTranslationHttp()
+        DispatchInputButton(ScreenTextGui.Element("translate"))
+        Assert(ResultView.SourceEdit.Value == selected && IsObject(ActiveTranslationRequest), "Translate uses selected result text")
+        HideResultWindow()
+        ScreenTextGui.Show()
+        output.Focus()
+        output.Select(17, 21)
+        DispatchInputButton(ScreenTextGui.Element("speak"))
+        Assert(SpeechSession.Chunks[1] == selected, "Speech uses selected text")
+        StopSpeech()
+        DispatchInputButton(ScreenTextGui.Element("scope"))
+        Assert(output.Value == "编辑框内容 Beta", "Collapse restores the original pointed line")
+        DispatchInputButton(ScreenTextGui.Element("speak"))
+        Assert(SpeechSession.Chunks[1] == output.Value, "Speech without a selection reads the displayed line")
+        StopSpeech()
+        Assert(A_Clipboard == "取字测试 Alpha", "Direct actions preserve clipboard")
+        PointAtTestControl("RICHEDIT50W1", target)
+        richPoint := ScreenTextCursorPoint()
+        richCapture := ReadScreenTextDocument(ScreenTextElementAt(richPoint), richPoint)
+        Assert(richCapture.ReadFullText && richCapture.Text != "" && !InStr(richCapture.Text, "`n"),
+            "UIA TextPattern reads one visual line: " richCapture.Text)
+        Assert(InStr(richCapture.ReadFullText.Call(), "Rich document"), "UIA document range remains usable after capture")
+        PointAtTestControl("Edit2", target)
+        previousCapture := ScreenTextGui.Capture
+        TriggerTestHotkeys("^!{F15}")
+        WaitForScreenTextCapture(previousCapture)
+        Assert(ScreenTextGui.Element("text").Value = "" && !ScreenTextGui.Element("copy").Enabled
+            && !ScreenTextGui.Element("speak").Enabled && !ScreenTextGui.Element("translate").Enabled && !ScreenTextGui.Element("scope").Visible,
+            "Protected field clears previous content and disables copying")
+        ScreenTextGui.Dispatch("close")
+        DispatchSettingsCommand(A_TrayMenu, menuLabel)
+        SendRecordedHotkey("{Escape}")
+        Assert(!IsObject(ScreenTextGui) && !IsObject(ScreenTextPicker), "Escape cancels tray pick")
+        FileAppend("PASS: screen text line and full document, selection actions, consent, target outline and cleanup`n", "*")
+    } finally {
+        CancelScreenTextPick()
+        if IsObject(ScreenTextGui)
+            CloseScreenText(ScreenTextGui)
+        if ProcessExist(pid)
+            ProcessClose(pid)
+        DllCall("SetPhysicalCursorPos", "Int", NumGet(cursor, "Int"), "Int", NumGet(cursor, 4, "Int"))
+        A_Clipboard := saved
+    }
+}
+
+WaitForScreenTextCapture(previous := 0)
+{
+    Critical "Off"
+    try {
+        deadline := A_TickCount + 3000
+        while A_TickCount < deadline {
+            if IsObject(ScreenTextGui) && ScreenTextGui.HasOwnProp("Capture") && ScreenTextGui.Capture != previous
+                return
+            Sleep(10)
+        }
+        throw Error("Timed out waiting for the screen text capture")
+    } finally Critical
+}
+
+PointAtTestControl(control, target)
+{
+    GetPhysicalWindowRect(ControlGetHwnd(control, target), &x, &y, &width, &height)
+    DllCall("SetPhysicalCursorPos", "Int", x + width // 2, "Int", y + height // 2)
 }
 
 SendRecordedHotkey(keys)
@@ -654,14 +803,31 @@ AssertVoiceInputControls(dialog, paused := false, busy := true)
 ; Exercise Sciter's button behavior and the real native Sciter behavior callback.
 DispatchInputButton(button)
 {
-    expr := "document.getElementById('" button.Id "').click()"
+    window := button.Window
+    element := "document.getElementById('" button.Id "')"
+    expr := element ".getAttribute('data-action')"
     result := Buffer(16, 0)
-    try Assert(DllCall(Sciter.Fn(18), "Ptr", button.Window.View, "Str", expr, "UInt", StrLen(expr),
-        "Ptr", result), "Sciter button click")
-    finally DllCall(Sciter.Fn(130), "Ptr", result)
-    Critical "Off"
-    Sleep(60)
-    Critical
+    try {
+        Assert(DllCall(Sciter.Fn(18), "Ptr", window.View, "Str", expr, "UInt", StrLen(expr), "Ptr", result), "Read button action")
+        action := Sciter.ReadString(result)
+    } finally DllCall(Sciter.Fn(130), "Ptr", result)
+    original := window.Actions[action]
+    handled := false
+    window.Actions[action] := (*) => (original.Call(), handled := true)
+    try {
+        expr := element ".click()"
+        Assert(DllCall(Sciter.Fn(18), "Ptr", window.View, "Str", expr, "UInt", StrLen(expr), "Ptr", result), "Sciter button click")
+        Critical "Off"
+        deadline := A_TickCount + 2000
+        while !handled && A_TickCount < deadline
+            Sleep(10)
+        Assert(handled, "Timed out waiting for button action " action)
+    } finally {
+        Critical
+        if window.Actions.Has(action)
+            window.Actions[action] := original
+        DllCall(Sciter.Fn(130), "Ptr", result)
+    }
 }
 
 InspectVoicePlaybackInput()

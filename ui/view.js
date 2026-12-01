@@ -77,6 +77,7 @@ globalThis.field = function(id, op, ...args) {
       else el.textarea.selectRange(+value, +args[1]);
       break;
     case "selection": return String(el.textarea[value]);
+    case "selectedOrAll": return el.textarea.selectionText || el.value;
     case "attr":
       if (args.length === 1) el.removeAttribute(value);
       else el.setAttribute(value, args[1]);
@@ -98,3 +99,18 @@ globalThis.appearance = function(dark) {
 };
 globalThis.focused = () => Window.this.focus?.closest("[id]")?.id || "";
 globalThis.hasPopup = () => document.$(":owns-popup") ? "1" : "0";
+
+if (document.$("body#screen-text")) {
+  const pane = document.$(".workspace"), output = document.$("#text");
+  function fitScreenText() {
+    const content = output.state.box("height", "content", "parent");
+    const available = pane.state.box("height", "inner", "parent");
+    output.style.height = Math.min(content, available) + "dip";
+  }
+  pane.on("size", fitScreenText);
+  globalThis.setScreenText = text => {
+    output.value = text;
+    fitScreenText();
+    return "";
+  };
+}

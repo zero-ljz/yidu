@@ -4,6 +4,7 @@
 #Include settings\Hotkeys.ahk
 #Include ui\Sciter.ahk
 #Include settings\Settings.ahk
+#Include screen\ScreenText.ahk
 ;@Ahk2Exe-SetName 译读
 ;@Ahk2Exe-SetCompanyName zero-ljz（空心）
 ;@Ahk2Exe-SetDescription 译读
@@ -17,6 +18,7 @@ global APP_VERSION := "1.5.2"
 global CONFIG := {
     Hotkey: "^F1",
     SpeakHotkey: "^F2",
+    ScreenTextHotkey: "^F3",
     SpeechVoice: "zh-CN-XiaoyiNeural",
     SpeechSpeed: 1,
     TranslationService: "tencent",
@@ -35,6 +37,12 @@ global CONFIG := {
         . "AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 "
         . "MicroMessenger/8.0.32(0x18002035) NetType/WIFI Language/zh_TW"
 }
+
+global APP_HOTKEYS := [
+    {Field: "Translation", Key: "Hotkey", Label: "翻译", Default: CONFIG.Hotkey, Action: TranslateFromHotkey},
+    {Field: "Speech", Key: "SpeakHotkey", Label: "朗读", Default: CONFIG.SpeakHotkey, Action: SpeakFromHotkey},
+    {Field: "ScreenText", Key: "ScreenTextHotkey", Label: "屏幕取字", Default: CONFIG.ScreenTextHotkey, Action: CaptureScreenText}
+]
 
 global SPEECH_VOICES := [
     {Label: "云希 Yunxi · 自然男声", Voice: "zh-CN-YunxiNeural"},
@@ -121,8 +129,7 @@ LoadConfig()
 SetApplicationIcon()
 EnsureConfiguredElevation()
 ReplacePreviousInstance()
-RegisterTranslationHotkey()
-RegisterSpeakHotkey()
+RegisterConfiguredHotkeys()
 OnMessage(0x0100, HandleInputKeyDown)
 OnMessage(0x0214, HandleResultSizing)
 OnMessage(0x0232, HandleResultSizing)
@@ -155,13 +162,8 @@ LoadConfig()
     if !FileExist(CONFIG_PATH)
         CreateDefaultConfig()
 
-    CONFIG.Hotkey := Trim(IniRead(CONFIG_PATH, "Settings", "Hotkey", CONFIG.Hotkey))
-    CONFIG.SpeakHotkey := Trim(IniRead(
-        CONFIG_PATH,
-        "Settings",
-        "SpeakHotkey",
-        CONFIG.SpeakHotkey
-    ))
+    for binding in APP_HOTKEYS
+        CONFIG.%binding.Key% := Trim(IniRead(CONFIG_PATH, "Settings", binding.Key, binding.Default))
     CONFIG.SpeechVoice := Trim(IniRead(
         CONFIG_PATH,
         "Settings",
@@ -230,8 +232,8 @@ CreateDefaultConfig()
 
     EnsureConfigDirectory()
 
-    IniWrite(CONFIG.Hotkey, CONFIG_PATH, "Settings", "Hotkey")
-    IniWrite(CONFIG.SpeakHotkey, CONFIG_PATH, "Settings", "SpeakHotkey")
+    for binding in APP_HOTKEYS
+        IniWrite(binding.Default, CONFIG_PATH, "Settings", binding.Key)
     IniWrite(CONFIG.SpeechVoice, CONFIG_PATH, "Settings", "SpeechVoice")
     IniWrite(CONFIG.SpeechSpeed, CONFIG_PATH, "Settings", "SpeechSpeed")
     IniWrite(
@@ -463,52 +465,28 @@ HasValue(values, expectedValue)
 }
 
 
-RegisterTranslationHotkey()
+RegisterConfiguredHotkeys()
 {
     global CONFIG
-
-    try Hotkey(CONFIG.Hotkey, TranslateFromHotkey)
-    catch Error
-    {
-        invalidHotkey := CONFIG.Hotkey
-        CONFIG.Hotkey := "^F1"
-        WriteConfigSetting("Hotkey", CONFIG.Hotkey)
-        Hotkey(CONFIG.Hotkey, TranslateFromHotkey)
-        MsgBox(
-            "配置文件中的翻译快捷键无效：" . invalidHotkey
-                . "`n已恢复为 " . FormatHotkey(CONFIG.Hotkey) . "。",
-            "译读",
-            "Icon!"
-        )
-    }
-}
-
-
-RegisterSpeakHotkey()
-{
-    global CONFIG
-
-    try
-    {
-        if StrLower(CONFIG.SpeakHotkey) = StrLower(CONFIG.Hotkey)
-            throw Error("朗读快捷键不能与翻译快捷键相同。")
-
-        Hotkey(CONFIG.SpeakHotkey, SpeakFromHotkey)
-    }
-    catch Error
-    {
-        invalidHotkey := CONFIG.SpeakHotkey
-        CONFIG.SpeakHotkey := StrLower(CONFIG.Hotkey) = "^f2"
-            ? "^+F2"
-            : "^F2"
-        WriteConfigSetting("SpeakHotkey", CONFIG.SpeakHotkey)
-        Hotkey(CONFIG.SpeakHotkey, SpeakFromHotkey)
-        MsgBox(
-            "配置文件中的朗读快捷键无效：" . invalidHotkey
-                . "`n已恢复为 " . FormatHotkey(CONFIG.SpeakHotkey) . "。",
-            "译读",
-            "Icon!"
-        )
+    registered := Map()
+    for binding in APP_HOTKEYS {
+        key := CONFIG.%binding.Key%
+        try {
+            if registered.Has(CanonicalHotkey(key))
+                throw Error("快捷键重复")
+            Hotkey(key, binding.Action)
+        } catch {
+            for candidate in [binding.Default, "+" binding.Default, "!" binding.Default] {
+                if !registered.Has(CanonicalHotkey(candidate)) {
+                    Hotkey(candidate, binding.Action)
+                    break
+                }
+            }
+            CONFIG.%binding.Key% := candidate
+            WriteConfigSetting(binding.Key, candidate)
+            TrayTip(binding.Label "快捷键已恢复为 " FormatHotkey(candidate) "。", "译读")
+        }
+        registered[CanonicalHotkey(CONFIG.%binding.Key%)] := true
     }
 }
 
@@ -524,6 +502,8 @@ SetupTrayMenu()
     speakMenuText := "朗读`t" . speakHotkeyText
     A_TrayMenu.Add(translateMenuText, TranslateFromTray)
     A_TrayMenu.Add(speakMenuText, SpeakFromTray)
+    screenTextKey := FormatHotkey(CONFIG.ScreenTextHotkey)
+    A_TrayMenu.Add("屏幕取字`t" screenTextKey, PickScreenTextFromTray)
     SpeechPauseMenuLabel := "暂停朗读"
     A_TrayMenu.Add(SpeechPauseMenuLabel, ToggleSpeechPause)
     A_TrayMenu.Add("停止朗读", StopSpeech)
@@ -540,7 +520,7 @@ SetupTrayMenu()
     A_TrayMenu.ClickCount := 1
     A_IconTip := SubStr(
         "译读 (翻译 " . translateHotkeyText
-            . "，朗读 " . speakHotkeyText . ")",
+            . "，朗读 " . speakHotkeyText . "，屏幕取字 " . screenTextKey . ")",
         1,
         127
     )
@@ -3964,7 +3944,7 @@ ApplyWindowTransparency(guiObject)
 ApplyAppearanceToOpenWindows()
 {
     global ResultGui, AboutGui, PrivacyGui, ActiveInputDialog, SettingsDialog
-    for window in [ResultGui, AboutGui, PrivacyGui, IsObject(ActiveInputDialog) ? ActiveInputDialog.Gui : 0,
+    for window in [ResultGui, AboutGui, PrivacyGui, ScreenTextGui, IsObject(ActiveInputDialog) ? ActiveInputDialog.Gui : 0,
         IsObject(SettingsDialog) ? SettingsDialog.Gui : 0] {
         if IsObject(window) {
             ApplyWindowTheme(window)

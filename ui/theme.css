@@ -60,6 +60,9 @@ textarea:empty { color: var(muted); }
 footer { border-top: 1dip solid var(line); padding: 9dip 16dip; border-spacing: 7dip; }
 footer > button:not(.quiet) { min-width: 68dip; }
 footer > button.quiet { padding: 0 10dip; }
+#screen-text footer > button { min-width: 0; }
+#screen-text .workspace { min-height: 0; overflow: hidden; }
+#screen-text textarea { box-sizing: border-box; }
 
 .tabs { margin: 12dip 16dip 0; width: *; height: 30dip; padding: 2dip;
   background: var(subtle); border-radius: 3dip; border-spacing: 2dip; }

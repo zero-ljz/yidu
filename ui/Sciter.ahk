@@ -130,7 +130,7 @@ class SciterWindow extends Gui {
         super.__New("+0x02000000 " options, title)
         this.Actions := Map()
         this.PendingChanges := Map()
-        this.Draggable := page = "translation" || page = "speech"
+        this.Draggable := page = "translation" || page = "speech" || page = "screen-text"
         try {
             this.View := DllCall("CreateWindowExW", "UInt", 0, "Str", Sciter.ClassName, "Ptr", 0,
                 "UInt", 0x50010000, "Int", 0, "Int", 0, "Int", 1, "Int", 1,

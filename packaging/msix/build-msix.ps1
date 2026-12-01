@@ -153,7 +153,7 @@ Copy-Item -LiteralPath (Join-Path $root 'ui\runtime\x64\sciter.dll') -Destinatio
 # Include the corresponding application and LGPL helper sources for modification/recompilation.
 $sourceLayout = Join-Path $layoutPath 'source'
 New-Item -ItemType Directory -Force -Path $sourceLayout | Out-Null
-foreach ($sourceFile in @('YiDu.ahk', 'YiDu.ico', 'README.md', 'LICENSE', 'speech', 'settings', 'ui', 'third-party')) {
+foreach ($sourceFile in @('YiDu.ahk', 'YiDu.ico', 'README.md', 'LICENSE', 'speech', 'screen', 'settings', 'ui', 'third-party')) {
     Copy-Item -LiteralPath (Join-Path $root $sourceFile) -Destination $sourceLayout -Recurse -Force
 }
 

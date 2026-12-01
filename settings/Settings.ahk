@@ -1,6 +1,7 @@
 ShowSettings(page := 1, *)
 {
     global CONFIG, IS_PACKAGED, SettingsDialog, TRANSLATION_SERVICES, SPEECH_VOICES, SPEECH_SPEEDS
+    CancelScreenTextPick()
     if IsObject(SettingsDialog) {
         SelectSettingsPage(SettingsDialog, page)
         WinActivate(SettingsDialog.Gui)
@@ -12,9 +13,8 @@ ShowSettings(page := 1, *)
         Transparency: window.Element("transparency"), ResultPosition: window.Element("atMouse"),
         Autostart: window.Element("startup"), Admin: IS_PACKAGED ? 0 : window.Element("admin"),
         ServiceList: window.Element("service"), VoiceList: window.Element("voice"), SpeedList: window.Element("speed"),
-        Consent: window.Element("consent"), TranslationButton: window.Element("translationKey"),
-        SpeechButton: window.Element("speechKey"), SaveButton: window.Element("save"), ErrorText: window.Element("error"),
-        TranslationHotkey: CONFIG.Hotkey, SpeechHotkey: CONFIG.SpeakHotkey, Hook: 0, Recording: ""}
+        Consent: window.Element("consent"), SaveButton: window.Element("save"), ErrorText: window.Element("error"),
+        Hook: 0, Recording: ""}
     dialog.ThemeList.Options(["跟随系统", "深色", "浅色"], CONFIG.ColorTheme = "dark" ? 2 : CONFIG.ColorTheme = "light" ? 3 : 1)
     dialog.Transparency.Value := CONFIG.WindowTransparency
     dialog.ResultPosition.Value := CONFIG.ShowResultAtMouse
@@ -26,11 +26,17 @@ ShowSettings(page := 1, *)
     dialog.VoiceList.Options(SPEECH_VOICES, GetSpeechVoiceIndex(CONFIG.SpeechVoice))
     dialog.SpeedList.Options(SPEECH_SPEEDS, GetSpeechSpeedIndex(CONFIG.SpeechSpeed))
     dialog.Consent.Value := CONFIG.OnlineServicesConsent
-    dialog.TranslationButton.Text := CONFIG.Hotkey = "" ? "点击录入" : FormatHotkey(CONFIG.Hotkey)
-    dialog.SpeechButton.Text := CONFIG.SpeakHotkey = "" ? "点击录入" : FormatHotkey(CONFIG.SpeakHotkey)
     window.Actions := Map("policy", OpenPrivacyPolicy, "preview", ApplyAppearanceToOpenWindows,
-        "save", SaveSettings.Bind(dialog), "close", CloseSettings.Bind(dialog), "defaults", RestoreSettingsDefaults.Bind(dialog),
-        "translationKey", StartHotkeyRecording.Bind(dialog, "Translation"), "speechKey", StartHotkeyRecording.Bind(dialog, "Speech"))
+        "save", SaveSettings.Bind(dialog), "close", CloseSettings.Bind(dialog), "defaults", RestoreSettingsDefaults.Bind(dialog))
+    for binding in APP_HOTKEYS {
+        field := binding.Field
+        button := window.Element(field "Key")
+        key := CONFIG.%binding.Key%
+        button.Text := key = "" ? "点击录入" : FormatHotkey(key)
+        dialog.%field "Hotkey"% := key
+        dialog.%field "Button"% := button
+        window.Actions[field "Key"] := StartHotkeyRecording.Bind(dialog, field)
+    }
     loop 3
         window.Actions["page" A_Index] := SelectSettingsPage.Bind(dialog, A_Index)
     window.OnEvent("Close", CloseSettings.Bind(dialog))
@@ -184,12 +190,9 @@ SaveSettingsDraft(dialog)
     ; Validate before changing any Windows settings.
     try
     {
-        if dialog.TranslationHotkey != CONFIG.Hotkey
-            ValidateHotkeySetting(dialog.TranslationHotkey)
-        if dialog.SpeechHotkey != CONFIG.SpeakHotkey
-            ValidateHotkeySetting(dialog.SpeechHotkey)
-        if CanonicalHotkey(dialog.TranslationHotkey) = CanonicalHotkey(dialog.SpeechHotkey)
-            throw Error("翻译和朗读不能使用相同的快捷键。")
+        for binding in APP_HOTKEYS
+            settings[binding.Key] := dialog.%binding.Field "Hotkey"%
+        ValidateHotkeySettings(settings)
     }
     catch Error as err
     {
@@ -200,7 +203,7 @@ SaveSettingsDraft(dialog)
     {
         if autostartChanged
             SetAutostartEnabled(dialog.Autostart.Value)
-        ApplyHotkeySettings(dialog.TranslationHotkey, dialog.SpeechHotkey, settings)
+        ApplyHotkeySettings(settings)
     }
     catch Error as err
     {

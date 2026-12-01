@@ -64,11 +64,12 @@ try {
     $settingsModule = $settingsModule.Remove($restartStart, $restartEnd - $restartStart)
     $tests = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'speech-tests.ahk'))
     $testPath = Join-Path $testDirectory 'speech-tests.ahk'
-    [IO.File]::WriteAllText($testPath, "#Requires AutoHotkey v2.0`n#Warn All, StdOut`n" +
+    [IO.File]::WriteAllText($testPath, "#Requires AutoHotkey v2.0`n#SingleInstance Off`n#Warn All, StdOut`n" +
         ('global TestTranslationOnly := ' + $TranslationOnly.IsPresent.ToString().ToLowerInvariant()) + "`n" +
         '#Include ' + (Join-Path $PSScriptRoot '..\speech\EdgeSpeechToken.ahk') + "`n" +
         '#Include ' + (Join-Path $PSScriptRoot '..\settings\Hotkeys.ahk') + "`n" +
         '#Include ' + (Join-Path $PSScriptRoot '..\ui\Sciter.ahk') + "`n" +
+        '#Include ' + (Join-Path $PSScriptRoot '..\screen\ScreenText.ahk') + "`n" +
         'Sciter.Directory := "' + (Resolve-Path (Join-Path $PSScriptRoot '..\ui')).Path + '"' + "`n" +
         $settingsModule + "`n" +
         $settings + $menuGlobals + $globals + $tests + $speech + $worker + $tray +

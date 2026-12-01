@@ -18,6 +18,7 @@
 ## 功能
 
 - 自动获取当前选中的文本，同时保留原剪贴板内容
+- 独立的屏幕取字窗口可读取鼠标下的按钮、标签和输入框文字，支持离线查看与复制
 - 根据文本内容自动选择中文或英文作为目标语言
 - 支持腾讯、有道和谷歌免费翻译接口，并记住上次选择
 - 原文与译文在同一窗口上下显示，原文可编辑、收起和展开，支持一键粘贴与清空
@@ -62,7 +63,7 @@ cd yidu
 
 安装 AutoHotkey v2 后，双击 `YiDu.ahk` 即可运行。请将 `YiDu.ico` 与脚本放在同一目录，以显示译读的托盘图标。
 
-五个窗口使用 AutoHotkey v2 直接调用 Sciter.JS，保留 Windows 原生标题栏、系统菜单和边框。源码已随附 x86、x64 两种运行库，按解释器位数自动加载。DLL 来自[官方 SDK 的固定版本](https://github.com/c-smile/sciter-js-sdk/tree/e3f9580f25a2ca09eca8b7a725c0af7ec4e80f54/bin/windows)，许可说明见 `third-party/sciter-LICENSE.txt`。
+应用窗口使用 AutoHotkey v2 直接调用 Sciter.JS，保留 Windows 原生标题栏、系统菜单和边框。源码已随附 x86、x64 两种运行库，按解释器位数自动加载。DLL 来自[官方 SDK 的固定版本](https://github.com/c-smile/sciter-js-sdk/tree/e3f9580f25a2ca09eca8b7a725c0af7ec4e80f54/bin/windows)，许可说明见 `third-party/sciter-LICENSE.txt`。
 
 使用 Ahk2Exe 编译时请选择 `YiDu.ico` 作为图标。便携发布时，在 EXE 旁保留 `YiDu.ico`、`ui`（HTML、CSS、JS 及对应位数的 `runtime` 子目录）和第三方许可。
 
@@ -113,6 +114,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\run-speech-tests.ps1
 | --- | --- | --- |
 | 翻译 | `Ctrl + F1` | 在统一翻译窗口中翻译选中文字；没有选中文字时打开窗口输入原文 |
 | 朗读 | `Ctrl + F2` | 朗读选中的文本；没有选中文本时打开输入窗口并选择音色 |
+| 屏幕取字 | `Ctrl + F3` | 将鼠标移到目标控件上，按快捷键读取文字 |
+
+也可以在托盘选择“屏幕取字”。将鼠标移到目标上，蓝色边框会标出当前控件，按 `Enter` 确认或 `Esc` 取消。取字通过 Windows UI Automation 在本机读取控件提供的文字，无需选中或开启在线服务。
+
+支持按位置取行的编辑器和文档默认显示鼠标所在行，可点“查看全文”展开，再点“返回当前行”收起。其他控件显示其提供的文本。拖动结果区或底部按钮之间的空白处可移动窗口。结果窗口支持复制、翻译和朗读。点“翻译”或“朗读”会优先处理选中的文字，没有选区时处理当前显示的内容。这两项操作使用设置中的在线服务。
 
 翻译窗口上方为原文，下方为译文。点击原文标题旁的箭头可以折叠输入区。右侧工具可朗读、清空或粘贴文字。按 `Enter` 换行，按 `Ctrl + Enter` 或点击底部的“翻译”提交。
 
@@ -128,7 +134,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\run-speech-tests.ps1
 
 顶部可选择源语言、目标语言和翻译服务。中间的交换按钮可交换语言并重新翻译，自动选项按当前中英互译方向转换为明确的语言选择。
 
-在托盘“设置 → 快捷键”中，点击翻译或朗读的快捷键后直接按下新的组合键，支持 Ctrl、Alt、Shift、Win 及功能键。录入时按 `Esc` 取消、按 `Backspace` 或 `Delete` 清除。保存后立即生效，并同步托盘菜单与提示；“恢复默认”需保存后生效，取消或关闭窗口会保留原设置。翻译与朗读不能设为同一快捷键。
+在托盘“设置 → 快捷键”中，点击翻译、朗读或屏幕取字的快捷键后直接按下新的组合键，支持 Ctrl、Alt、Shift、Win 及功能键。录入时按 `Esc` 取消、按 `Backspace` 或 `Delete` 清除。三个快捷键必须各不相同。保存后立即生效，并同步托盘菜单与提示。“恢复默认”需保存后生效，取消或关闭窗口会保留原设置。
 
 朗读输入窗口使用单个音色下拉框列出所有音色，打开时自动定位到上次使用的音色。
 
@@ -148,7 +154,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\run-speech-tests.ps1
 
 托盘菜单按以下顺序排列：
 
-- 翻译、朗读（显示当前快捷键）
+- 翻译、朗读、屏幕取字（显示当前快捷键）
 - 暂停朗读／继续朗读（合成或播放期间可用）
 - 停止朗读（合成或播放期间可用）
 - 设置（直接打开统一设置窗口）
@@ -160,7 +166,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\run-speech-tests.ps1
 
 - 常规：主题、窗口半透明、结果位置、开机自启和管理员启动（MSIX 版本不提供）。
 - 翻译与朗读：翻译服务、音色、语速、在线服务授权及隐私政策。
-- 快捷键：点击按钮录入翻译和朗读组合键。
+- 快捷键：点击按钮录入翻译、朗读和屏幕取字组合键。
 
 标签栏使用文字和下划线标识当前页面，支持 `Ctrl + Tab` / `Ctrl + Shift + Tab` 切换；焦点在标签上时也可用左右方向键切换。
 
@@ -176,6 +182,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\run-speech-tests.ps1
 [Settings]
 Hotkey=^F1
 SpeakHotkey=^F2
+ScreenTextHotkey=^F3
 SpeechVoice=zh-CN-XiaoyiNeural
 SpeechSpeed=1
 TranslationService=tencent
@@ -190,7 +197,8 @@ OnlineServicesConsent=0
 | 配置项 | 说明 |
 | --- | --- |
 | `Hotkey` | 翻译快捷键 |
-| `SpeakHotkey` | 朗读快捷键，不能与翻译快捷键相同 |
+| `SpeakHotkey` | 朗读快捷键 |
+| `ScreenTextHotkey` | 屏幕取字快捷键 |
 | `SpeechVoice` | Microsoft Edge 在线语音的音色标识 |
 | `SpeechSpeed` | 朗读倍速，可选 `0.75`、`1`、`1.25`、`1.5`、`2`，默认 `1` |
 | `TranslationService` | 翻译服务，可选 `tencent`、`youdao` 或 `google` |

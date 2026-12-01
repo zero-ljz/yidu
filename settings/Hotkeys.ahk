@@ -4,8 +4,8 @@ SetConfiguredHotkeysEnabled(enabled)
     global CONFIG
 
     state := enabled ? "On" : "Off"
-    Hotkey(CONFIG.Hotkey, TranslateFromHotkey, state)
-    Hotkey(CONFIG.SpeakHotkey, SpeakFromHotkey, state)
+    for binding in APP_HOTKEYS
+        Hotkey(CONFIG.%binding.Key%, binding.Action, state)
 }
 
 
@@ -151,10 +151,10 @@ RecordHotkeyKeyUp(dialog, hook, vk, sc)
 RestoreHotkeyDefaults(dialog, *)
 {
     StopHotkeyRecording(dialog)
-    dialog.TranslationHotkey := "^F1"
-    dialog.SpeechHotkey := "^F2"
-    dialog.TranslationButton.Text := FormatHotkey(dialog.TranslationHotkey)
-    dialog.SpeechButton.Text := FormatHotkey(dialog.SpeechHotkey)
+    for binding in APP_HOTKEYS {
+        dialog.%binding.Field "Hotkey"% := binding.Default
+        dialog.%binding.Field "Button"%.Text := FormatHotkey(binding.Default)
+    }
     SetSettingsMessage(dialog, "")
 }
 
@@ -162,7 +162,7 @@ RestoreHotkeyDefaults(dialog, *)
 ValidateHotkeySetting(hotkey)
 {
     if hotkey = ""
-        throw Error("请分别设置翻译和朗读快捷键。")
+        throw Error("请为每项操作设置快捷键。")
     if !RegExMatch(hotkey, "^([#^!+]*)([^#^!+]+)$", &parts)
         || (!GetKeyVK(parts[2]) && !GetKeySC(parts[2]))
         || HotkeyModifierForVK(GetKeyVK(parts[2])) != ""
@@ -189,20 +189,25 @@ CanonicalHotkey(hotkey)
 }
 
 
-ApplyHotkeySettings(translationHotkey, speechHotkey, settings := 0)
+ValidateHotkeySettings(settings)
+{
+    used := Map()
+    for binding in APP_HOTKEYS {
+        key := settings[binding.Key]
+        ; Preserve manually configured advanced bindings unless that field was edited.
+        if key != CONFIG.%binding.Key%
+            ValidateHotkeySetting(key)
+        canonical := CanonicalHotkey(key)
+        if used.Has(canonical)
+            throw Error(used[canonical] "和" binding.Label "不能使用相同的快捷键。")
+        used[canonical] := binding.Label
+    }
+}
+
+
+ApplyHotkeySettings(settings)
 {
     global CONFIG, SettingsDialog
-
-    oldTranslation := CONFIG.Hotkey
-    oldSpeech := CONFIG.SpeakHotkey
-    ; Preserve manually configured advanced bindings unless that field was edited.
-    if translationHotkey != oldTranslation
-        ValidateHotkeySetting(translationHotkey)
-    if speechHotkey != oldSpeech
-        ValidateHotkeySetting(speechHotkey)
-    if CanonicalHotkey(translationHotkey) = CanonicalHotkey(speechHotkey)
-        throw Error("翻译和朗读不能使用相同的快捷键。")
-
     previousCritical := A_IsCritical
     Critical
     try
@@ -210,36 +215,21 @@ ApplyHotkeySettings(translationHotkey, speechHotkey, settings := 0)
         SetConfiguredHotkeysEnabled(false)
         try
         {
-            Hotkey(translationHotkey, TranslateFromHotkey, "On")
-            Hotkey(speechHotkey, SpeakFromHotkey, "On")
-            if !IsObject(settings)
-                settings := Map()
-            settings["Hotkey"] := translationHotkey
-            settings["SpeakHotkey"] := speechHotkey
+            for binding in APP_HOTKEYS
+                Hotkey(settings[binding.Key], binding.Action, "On")
             WriteSettingsConfig(settings)
         }
         catch Error
         {
-            try Hotkey(translationHotkey, "Off")
-            try Hotkey(speechHotkey, "Off")
-            state := IsObject(SettingsDialog) ? "Off" : "On"
-            Hotkey(oldTranslation, TranslateFromHotkey, state)
-            Hotkey(oldSpeech, SpeakFromHotkey, state)
+            for binding in APP_HOTKEYS {
+                try Hotkey(settings[binding.Key], "Off")
+            }
+            SetConfiguredHotkeysEnabled(!IsObject(SettingsDialog))
             throw Error("无法保存设置，原设置已保留。`n请检查组合键或配置文件是否可写。")
         }
-        CONFIG.Hotkey := translationHotkey
-        CONFIG.SpeakHotkey := speechHotkey
-        A_TrayMenu.Rename("翻译`t" . FormatHotkey(oldTranslation), "翻译`t" . FormatHotkey(translationHotkey))
-        A_TrayMenu.Rename("朗读`t" . FormatHotkey(oldSpeech), "朗读`t" . FormatHotkey(speechHotkey))
-        A_TrayMenu.Default := "翻译`t" . FormatHotkey(translationHotkey)
-        A_IconTip := SubStr("译读 (翻译 " . FormatHotkey(translationHotkey)
-            . "，朗读 " . FormatHotkey(speechHotkey) . ")", 1, 127)
+        for binding in APP_HOTKEYS
+            CONFIG.%binding.Key% := settings[binding.Key]
+        SetupTrayMenu()
     }
     finally Critical(previousCritical)
-}
-
-
-WriteHotkeyConfig(translationHotkey, speechHotkey)
-{
-    WriteSettingsConfig(Map("Hotkey", translationHotkey, "SpeakHotkey", speechHotkey))
 }
