@@ -1127,11 +1127,6 @@ class TestResultWindow
     }
 }
 
-SplitTranslationText(text)
-{
-    return [text]
-}
-
 StartNextTranslationChunk(retryCurrent := false)
 {
     global ActiveTranslationRequest, TestTranslationTransport, CONFIG
@@ -1141,19 +1136,9 @@ StartNextTranslationChunk(retryCurrent := false)
     SetTimer(CheckTranslationRequest, CONFIG.RequestPollIntervalMs)
 }
 
-ParseTranslationResponse(*)
+ParseTestTranslationResponse(*)
 {
     return "translated"
-}
-
-JoinTranslationResults(results)
-{
-    return results[1]
-}
-
-IsTimeoutError(*)
-{
-    return false
 }
 
 ShowTranslationResult(text, pending := false, editable := true)
@@ -1185,6 +1170,77 @@ TestTranslationLanguages()
     }
     Assert(GetTranslationTargetLanguage("hello world") = "zh", "English defaults to Chinese")
     Assert(GetTranslationTargetLanguage("你好世界") = "en", "Chinese defaults to English")
+    TestNewTranslationServices()
+}
+
+
+TestNewTranslationServices()
+{
+    for service in ["bing", "mymemory", "uapipro"]
+        Assert(GetTranslationServiceIndex(service) > 0, service " can be selected and restored from settings")
+    sample := '引号"、斜杠\和表情' . Chr(0x1F600) . "`r`n`t" . Chr(7)
+    bing := BuildTranslationRequest("bing", sample, "zh", 1, 1)
+    Assert(JsonParser.Parse(bing.Body)[1] == sample, "Bing preserves text through JSON encoding")
+    Assert(InStr(bing.Url, "?to=zh-Hans") && !InStr(bing.Url, "from="), "Bing automatic source")
+    Assert(InStr(BuildTranslationRequest("bing", "早安", "en", 1, 1, "zh").Url, "&from=zh-Hans"), "Bing explicit Chinese source")
+
+    memory := BuildTranslationRequest("mymemory", "a+b & c", "zh", 1, 1)
+    Assert(InStr(memory.Url, "Autodetect%7Czh-CN&q=a%2Bb%20%26%20c"), "MyMemory language pair and encoded text")
+    longText := RepeatText("a", 498) . Chr(0x1F600) . RepeatText("中", 180)
+    chunks := SplitTranslationText(longText, "mymemory")
+    joined := ""
+    for chunk in chunks
+    {
+        Assert(StrPut(chunk, "UTF-8") - 1 <= 500, "MyMemory chunk exceeds 500 UTF-8 bytes")
+        firstUnit := Ord(SubStr(chunk, 1, 1)), lastUnit := Ord(SubStr(chunk, -1))
+        Assert(!(firstUnit >= 0xDC00 && firstUnit <= 0xDFFF) && !(lastUnit >= 0xD800 && lastUnit <= 0xDBFF),
+            "MyMemory split surrogate pair")
+        joined .= chunk
+    }
+    Assert(chunks.Length > 1 && joined == longText, "MyMemory chunks preserve the original text")
+
+    uapi := BuildTranslationRequest("uapipro", sample, "zh", 1, 1)
+    body := JsonParser.Parse(uapi.Body)
+    Assert(uapi.Url == "https://uapis.cn/api/v1/ai/translate?target_lang=zh" && uapi.Method = "POST"
+        && body["text"] == sample && !body.Has("source_lang"), "UApiPro preserves text and requests automatic detection")
+    uapi := BuildTranslationRequest("uapipro", "你好", "en", 1, 1, "zh")
+    Assert(InStr(uapi.Url, "target_lang=en") && JsonParser.Parse(uapi.Body)["source_lang"] == "zh",
+        "UApiPro sends the selected source and target languages")
+
+    for service, json in Map("bing", '[{"translations":[{"text":"你好"}]}]',
+        "mymemory", '{"responseStatus":200,"responseData":{"translatedText":"你好"}}',
+        "uapipro", '{"data":{"translated_text":"你好"}}')
+        Assert(ParseTranslationResponse(TestUtf8Response(json), service) == "你好", service " reads UTF-8 translation")
+
+    for sampleError in [
+        ["bing", 200, "[]", "未返回译文"], ["bing", 429, "", "限额"],
+        ["mymemory", 200, '{"responseStatus":429,"responseData":{"translatedText":"LIMIT"}}', "额度"],
+        ["uapipro", 200, '{"data":{}}', "未返回译文"], ["uapipro", 402, "", "积分"],
+        ["uapipro", 429, "", "限额"]
+    ] {
+        message := ""
+        try ParseTranslationResponse(TestUtf8Response(sampleError[3], sampleError[2]), sampleError[1])
+        catch Error as err
+            message := err.Message
+        Assert(InStr(message, sampleError[4]), sampleError[1] " reports malformed responses or quota errors")
+    }
+}
+
+
+TestUtf8Response(json, status := 200)
+{
+    stream := ComObject("ADODB.Stream")
+    stream.Type := 2
+    stream.Charset := "utf-8"
+    stream.Open()
+    try
+    {
+        stream.WriteText(json)
+        stream.Position := 0
+        stream.Type := 1
+        return {Status: status, ResponseBody: stream.Read()}
+    }
+    finally stream.Close()
 }
 
 ShowTranslationError(message)

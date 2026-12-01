@@ -44,12 +44,13 @@ try {
     $speakText = $speakText.Replace('TrayTip(', 'TestTrayTip(')
     $translationStart = Get-SourceBlock "`nStartTranslationRequest(" "`nStartNextTranslationChunk("
     $translationLanguages = Get-SourceBlock "`nGetTranslationTargetLanguage(" "`nStartTranslationRequest("
-    $translationRequests = Get-SourceBlock "`nBuildTranslationRequest(" "`nParseTranslationResponse("
-    $urlEncoding = Get-SourceBlock "`nUrlEncode(" "`nShowTranslationResult("
+    $translationRequests = Get-SourceBlock "`nBuildTranslationRequest(" "`nShowTranslationResult("
+    $jsonParser = $source.Substring($source.IndexOf("`nclass JsonParser"))
     $resultDisplay = Get-SourceBlock "`nShowTranslationResult(" "`nPositionResultWindowAtMouse("
     $resultDisplay = $resultDisplay.Replace('ShowTranslationResult(translatedText, pending := false, editable := true)',
         'RenderTranslationResult(translatedText, pending := false, editable := true)')
     $translationEvents = Get-SourceBlock "`nRetryCurrentTranslationChunk()`n" "`nBuildTranslationRequest("
+    $translationEvents = $translationEvents.Replace('ParseTranslationResponse(', 'ParseTestTranslationResponse(')
     $hideResult = Get-SourceBlock "`nHideResultWindow(*)`n" "`nCopyCurrentTranslation(*)`n"
     $resultCreate = Get-SourceBlock "`nCreateResultWindow()`n" "`nHideResultWindow(*)`n"
     $resultCommands = Get-SourceBlock "`nCopyCurrentTranslation(*)`n" "`nStartEdgeSpeech("
@@ -75,7 +76,7 @@ try {
         $settings + $menuGlobals + $globals + $tests + $speech + $worker + $tray +
         $configFunctions + $voiceFunctions + $format + $autostartAction +
         $resultPositionAction + $privacyActions + $startup + $inputFunctions +
-        $inputEvents + $translationEntry + $speakText + $translationLanguages + $translationRequests + $urlEncoding + $translationStart + $translationEvents + $hideResult +
+        $inputEvents + $translationEntry + $speakText + $translationLanguages + $translationRequests + $jsonParser + $translationStart + $translationEvents + $hideResult +
         $resultCreate + $resultDisplay + $resultCommands +
         $windowRect + $appearance + $appearanceUpdate, [Text.UTF8Encoding]::new($true))
 

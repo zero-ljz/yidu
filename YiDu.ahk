@@ -73,7 +73,10 @@ global SPEECH_SPEEDS := [
 global TRANSLATION_SERVICES := [
     {Label: "腾讯", Service: "tencent"},
     {Label: "有道", Service: "youdao"},
-    {Label: "谷歌", Service: "google"}
+    {Label: "谷歌", Service: "google"},
+    {Label: "必应", Service: "bing"},
+    {Label: "MyMemory", Service: "mymemory"},
+    {Label: "UApiPro", Service: "uapipro"}
 ]
 
 global TRANSLATION_LANGUAGES := [
@@ -1616,7 +1619,9 @@ StartTranslationRequest(sourceText, targetLanguage, sourceLanguage := "auto", se
 
     CancelTranslationRequest()
     StopSpeech()
-    chunks := SplitTranslationText(sourceText)
+    if service = ""
+        service := CONFIG.TranslationService
+    chunks := SplitTranslationText(sourceText, service)
     TranslationBusy := true
     ActiveTranslationRequest := {
         Chunks: chunks,
@@ -1624,7 +1629,8 @@ StartTranslationRequest(sourceText, targetLanguage, sourceLanguage := "auto", se
         Results: [],
         TargetLanguage: targetLanguage,
         SourceLanguage: sourceLanguage,
-        Service: service = "" ? CONFIG.TranslationService : service,
+        Service: service,
+        TimeoutMs: service = "uapipro" ? 45000 : CONFIG.RequestTimeoutMs,
         Http: 0,
         StartedAt: 0,
         Attempt: 0,
@@ -1684,13 +1690,14 @@ StartNextTranslationChunk(retryCurrent := false)
             CONFIG.RequestTimeoutMs,
             CONFIG.RequestTimeoutMs,
             CONFIG.RequestTimeoutMs,
-            CONFIG.RequestTimeoutMs
+            requestState.TimeoutMs
         )
     }
 
     request.Open(requestOptions.Method, requestOptions.Url, true)
     request.SetRequestHeader("Content-Type", requestOptions.ContentType)
-    request.SetRequestHeader("User-Agent", CONFIG.UserAgent)
+    if requestOptions.HasOwnProp("UserAgent")
+        request.SetRequestHeader("User-Agent", requestOptions.UserAgent)
 
     if requestOptions.Referer != ""
         request.SetRequestHeader("Referer", requestOptions.Referer)
@@ -1765,7 +1772,7 @@ CheckTranslationRequest()
 
     requestState := ActiveTranslationRequest
 
-    if A_TickCount - requestState.StartedAt >= CONFIG.RequestTimeoutMs
+    if A_TickCount - requestState.StartedAt >= requestState.TimeoutMs
     {
         try requestState.Http.Abort()
 
@@ -1828,7 +1835,7 @@ CheckTranslationRequest()
                 || status >= 500
         }
 
-        if retryable && RetryCurrentTranslationChunk()
+        if retryable && !(err is TranslationServiceError) && RetryCurrentTranslationChunk()
             return
 
         FinishTranslationRequest()
@@ -1881,6 +1888,43 @@ BuildTranslationRequest(service, sourceText, targetLanguage, chunkIndex, attempt
 {
     global CONFIG, TRANSLATION_LANGUAGES
 
+    if service = "bing"
+    {
+        target := targetLanguage = "zh" ? "zh-Hans" : targetLanguage
+        source := sourceLanguage = "zh" ? "zh-Hans" : sourceLanguage
+        return {
+            Method: "POST", Transport: "winhttp", Referer: "",
+            Url: "https://edge.microsoft.com/translate/translatetext?to=" . target
+                . (source = "auto" ? "" : "&from=" . source),
+            ContentType: "application/json; charset=UTF-8",
+            Body: "[" . QuoteJsonString(sourceText) . "]"
+        }
+    }
+
+    if service = "mymemory"
+    {
+        source := sourceLanguage = "auto" ? "Autodetect" : (sourceLanguage = "zh" ? "zh-CN" : sourceLanguage)
+        target := targetLanguage = "zh" ? "zh-CN" : targetLanguage
+        return {
+            Method: "GET", Transport: "winhttp", Referer: "", Body: "",
+            Url: "https://api.mymemory.translated.net/get?langpair=" . UrlEncode(source "|" target)
+                . "&q=" . UrlEncode(sourceText),
+            ContentType: "application/json"
+        }
+    }
+
+    if service = "uapipro"
+    {
+        body := '{"text":' . QuoteJsonString(sourceText)
+        if sourceLanguage != "auto"
+            body .= ',"source_lang":' . QuoteJsonString(sourceLanguage)
+        return {
+            Method: "POST", Transport: "winhttp", Referer: "",
+            Url: "https://uapis.cn/api/v1/ai/translate?target_lang=" . UrlEncode(targetLanguage),
+            ContentType: "application/json; charset=UTF-8", Body: body . "}"
+        }
+    }
+
     if service = "youdao"
     {
         youdaoSource := "Auto"
@@ -1896,6 +1940,7 @@ BuildTranslationRequest(service, sourceText, targetLanguage, chunkIndex, attempt
             Method: "POST",
             Url: "https://aidemo.youdao.com/trans",
             Transport: "winhttp",
+            UserAgent: CONFIG.UserAgent,
             ContentType: "application/x-www-form-urlencoded; charset=UTF-8",
             Referer: "https://ai.youdao.com/",
             Body: "q=" . UrlEncode(sourceText) . "&from=" . UrlEncode(youdaoSource)
@@ -1914,11 +1959,15 @@ BuildTranslationRequest(service, sourceText, targetLanguage, chunkIndex, attempt
             Method: "GET",
             Url: "https://clients5.google.com/translate_a/t?" . params,
             Transport: "xmlhttp",
+            UserAgent: CONFIG.UserAgent,
             ContentType: "application/json",
             Referer: "",
             Body: ""
         }
     }
+
+    if service != "tencent"
+        throw Error("未知的翻译服务。")
 
     params := "source=" . UrlEncode(sourceLanguage)
         . "&target=" . UrlEncode(targetLanguage)
@@ -1932,6 +1981,7 @@ BuildTranslationRequest(service, sourceText, targetLanguage, chunkIndex, attempt
         Method: "GET",
         Url: CONFIG.ApiUrl . "?" . params,
         Transport: "winhttp",
+        UserAgent: CONFIG.UserAgent,
         ContentType: "application/json",
         Referer: CONFIG.Referer,
         Body: ""
@@ -1939,10 +1989,33 @@ BuildTranslationRequest(service, sourceText, targetLanguage, chunkIndex, attempt
 }
 
 
+QuoteJsonString(value)
+{
+    value := StrReplace(value, '\', '\\')
+    value := StrReplace(value, '"', '\"')
+    position := 1
+    while position := RegExMatch(value, "[\x01-\x1f]", &control, position)
+    {
+        value := SubStr(value, 1, position - 1) . Format("\u{:04x}", Ord(control[0])) . SubStr(value, position + 1)
+        position += 6
+    }
+    return '"' . value . '"'
+}
+
+
+class TranslationServiceError extends Error
+{
+}
+
+
 ParseTranslationResponse(request, service)
 {
     status := request.Status
 
+    if service = "uapipro" && status = 402
+        throw TranslationServiceError("UApiPro 的访客免费积分已用完，请切换服务或下月再试。")
+    if status = 429 && (service = "bing" || service = "mymemory" || service = "uapipro")
+        throw TranslationServiceError("所选翻译服务的请求已达限额，请稍后再试或切换服务。")
     if status < 200 || status >= 300
         throw Error("翻译服务返回 HTTP " . status . "。")
 
@@ -1963,6 +2036,36 @@ ParseTranslationResponse(request, service)
 
     if service = "google"
         return ParseGoogleTranslationResponse(response)
+
+    if service = "bing" || service = "uapipro"
+    {
+        try
+        {
+            translated := service = "bing" ? response[1]["translations"][1]["text"] : response["data"]["translated_text"]
+            if Type(translated) = "String" && Trim(translated, " `t`r`n") != ""
+                return translated
+        }
+        throw Error((service = "bing" ? "必应" : "UApiPro") . "未返回译文。")
+    }
+
+    if service = "mymemory"
+    {
+        providerStatus := response is Map ? response.Get("responseStatus", 0) : 0
+        if response is Map && (response.Get("quotaFinished", false) || providerStatus = 429)
+            throw TranslationServiceError("MyMemory 免费翻译额度已用完，请稍后再试或切换服务。")
+        if providerStatus >= 400 && providerStatus < 500
+            throw TranslationServiceError("MyMemory 拒绝了翻译请求（" . providerStatus . "）。")
+        if providerStatus = 200
+        {
+            try
+            {
+                translated := response["responseData"]["translatedText"]
+                if Type(translated) = "String" && Trim(translated, " `t`r`n") != ""
+                    return translated
+            }
+        }
+        throw Error("MyMemory 未返回译文。")
+    }
 
     if !(response is Map)
         || !response.Has("targetText")
@@ -2066,21 +2169,24 @@ ParseGoogleTranslationResponse(response)
 }
 
 
-SplitTranslationText(text, maximumEncodedLength := 6000)
+SplitTranslationText(text, service := "tencent")
 {
     chunks := []
     remaining := text
+    ; MyMemory limits q to 500 UTF-8 bytes before URL encoding.
+    maximumLength := service = "mymemory" ? 500 : 6000
+    measure := service = "mymemory" ? (s => StrPut(s, "UTF-8") - 1) : (s => StrLen(UrlEncode(s)))
 
     while remaining != ""
     {
-        if StrLen(UrlEncode(remaining)) <= maximumEncodedLength
+        if StrLen(remaining) <= maximumLength && measure(remaining) <= maximumLength
         {
             chunks.Push(remaining)
             break
         }
 
         low := 1
-        high := StrLen(remaining)
+        high := Min(maximumLength, StrLen(remaining))
         maximumCharacters := 1
 
         while low <= high
@@ -2088,7 +2194,7 @@ SplitTranslationText(text, maximumEncodedLength := 6000)
             middle := Floor((low + high) / 2)
             candidate := SubStr(remaining, 1, middle)
 
-            if StrLen(UrlEncode(candidate)) <= maximumEncodedLength
+            if measure(candidate) <= maximumLength
             {
                 maximumCharacters := middle
                 low := middle + 1

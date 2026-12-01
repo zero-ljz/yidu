@@ -46,7 +46,7 @@ option:current, option:hover { background: var(subtle); color: var(fg); }
 .bar, footer, .pane-head, .row, .tabs, dl > div { flow: horizontal; vertical-align: middle; }
 .spacer { width: *; }
 .bar { padding: 10dip 16dip; border-spacing: 5dip; border-bottom: 1dip solid var(line); }
-#from { width: 94dip; } #to { width: 120dip; } .bar > #service { width: 70dip; }
+#from { width: 94dip; } #to { width: 120dip; } .bar > #service { width: 108dip; }
 .voice-bar { border-spacing: 8dip; } .voice-bar label { color: var(muted); }
 .workspace { display: block; flow: vertical; size: *; padding: 8dip 16dip 12dip; }
 .pane-head { height: 26dip; margin-bottom: 5dip; border-spacing: 2dip; }
