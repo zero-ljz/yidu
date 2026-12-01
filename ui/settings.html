@@ -3,24 +3,51 @@
 </nav>
 <main class="settings-content">
   <section id="page1">
-    <div class="row"><label for="theme">界面主题</label><select id="theme" data-change="preview"></select></div>
-    <button type="checkbox" id="transparency" data-action="preview">窗口半透明</button>
-    <button type="checkbox" id="atMouse">翻译结果显示在鼠标旁</button>
-    <button type="checkbox" id="startup">开机自启</button>
-    <button type="checkbox" id="admin">以管理员身份启动（重启后生效）</button>
+    <h2 class="group-title">窗口</h2>
+    <div class="card">
+      <div class="row"><span id="themeLabel">界面主题</span><select id="theme" aria-labelledby="themeLabel" data-change="preview"></select></div>
+      <div class="row switch-row">
+        <span id="transparencyLabel">窗口半透明</span>
+        <button type="checkbox" class="switch" id="transparency" aria-labelledby="transparencyLabel" data-action="preview"></button>
+      </div>
+      <div class="row switch-row">
+        <span id="atMouseLabel">翻译结果显示在鼠标旁</span>
+        <button type="checkbox" class="switch" id="atMouse" aria-labelledby="atMouseLabel"></button>
+      </div>
+    </div>
+    <h2 class="group-title">启动</h2>
+    <div class="card">
+      <div class="row switch-row">
+        <span id="startupLabel">开机自启</span>
+        <button type="checkbox" class="switch" id="startup" aria-labelledby="startupLabel"></button>
+      </div>
+      <div class="row switch-row" id="adminRow">
+        <span id="adminLabel">以管理员身份启动（重启后生效）</span>
+        <button type="checkbox" class="switch" id="admin" aria-labelledby="adminLabel"></button>
+      </div>
+    </div>
   </section>
   <section id="page2" hidden>
-    <div class="row"><label for="service">翻译服务</label><select id="service"></select></div>
-    <div class="row"><label for="voice">朗读音色</label><select id="voice"></select></div>
-    <div class="row"><label for="speed">朗读速度</label><select id="speed"></select></div>
-    <div class="disclosure"><button type="checkbox" id="consent">同意使用在线翻译和在线朗读</button>
-    <p>翻译文本会发送到所选翻译服务，朗读文本会发送到 Microsoft 在线语音服务。请勿提交敏感内容。</p>
-    <button class="link" data-action="policy">查看完整隐私政策</button></div>
+    <div class="card">
+      <div class="row"><span id="serviceLabel">翻译服务</span><select id="service" aria-labelledby="serviceLabel"></select></div>
+      <div class="row"><span id="voiceLabel">朗读音色</span><select id="voice" aria-labelledby="voiceLabel"></select></div>
+      <div class="row"><span id="speedLabel">朗读速度</span><select id="speed" aria-labelledby="speedLabel"></select></div>
+    </div>
+    <div class="card disclosure">
+      <div class="row switch-row">
+        <span id="consentLabel">同意使用在线翻译和在线朗读</span>
+        <button type="checkbox" class="switch" id="consent" aria-labelledby="consentLabel"></button>
+      </div>
+      <p>翻译文本会发送到所选翻译服务，朗读文本会发送到 Microsoft 在线语音服务。请勿提交敏感内容。</p>
+      <button class="link" data-action="policy">查看完整隐私政策</button>
+    </div>
   </section>
   <section id="page3" hidden>
-    <div class="row"><label for="TranslationKey">翻译</label><button id="TranslationKey" data-action="TranslationKey"></button></div>
-    <div class="row"><label for="SpeechKey">朗读</label><button id="SpeechKey" data-action="SpeechKey"></button></div>
-    <div class="row"><label for="ScreenTextKey">屏幕取字</label><button id="ScreenTextKey" data-action="ScreenTextKey"></button></div>
+    <div class="card">
+      <div class="row"><span id="TranslationKeyLabel">翻译</span><button id="TranslationKey" aria-labelledby="TranslationKeyLabel" data-action="TranslationKey"></button></div>
+      <div class="row"><span id="SpeechKeyLabel">朗读</span><button id="SpeechKey" aria-labelledby="SpeechKeyLabel" data-action="SpeechKey"></button></div>
+      <div class="row"><span id="ScreenTextKeyLabel">屏幕取字</span><button id="ScreenTextKey" aria-labelledby="ScreenTextKeyLabel" data-action="ScreenTextKey"></button></div>
+    </div>
     <p>点击快捷键后按下新的组合键。Esc 取消，Backspace 清除。</p>
   </section>
   <p id="error" hidden></p>

@@ -233,7 +233,7 @@ ShowScreenText(capture) {
 
 DisplayScreenText(window, text) {
     output := window.Element("text")
-    window.Call("setScreenText", text)
+    output.Value := text
     output.Select(0, 0)
     output.Op("attr", "novalue", window.Capture.ReadFullText ? "此行为空" : "此处没有可读取的文字")
     window.Element("scope").Text := window.Expanded ? "返回当前行" : "查看全文"

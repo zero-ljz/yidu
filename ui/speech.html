@@ -1,10 +1,10 @@
-<div class="bar voice-bar" data-drag="window"><label for="selector" id="selectorLabel">音色</label><select id="selector" data-change="selector" title="音色"></select>
-  <div class="spacer" data-drag="window"></div><label for="speed" id="speedLabel">语速</label><select id="speed" data-change="speed" title="朗读速度，下次朗读生效"></select>
+<div class="bar voice-bar"><label for="selector" id="selectorLabel">音色</label><select id="selector" data-change="selector" title="音色"></select>
+  <div class="spacer"></div><label for="speed" id="speedLabel">语速</label><select id="speed" data-change="speed" title="朗读速度，下次朗读生效"></select>
 </div>
-<main class="workspace" data-drag="window">
-  <div class="pane-head" data-drag="window"><h2>朗读文本</h2></div>
+<main class="workspace">
+  <div class="pane-head"><h2>朗读文本</h2></div>
   <textarea id="input" novalue="输入或粘贴要朗读的文字…"></textarea>
 </main>
-<footer data-drag="window"><button id="pin" class="quiet" data-action="pin">钉住</button><div class="spacer" data-drag="window"></div>
+<footer><button id="pin" class="quiet" data-action="pin">钉住</button><div class="spacer"></div>
   <button id="secondary" data-action="secondary">关闭</button><button id="submit" class="primary" data-action="submit">朗读</button>
 </footer>

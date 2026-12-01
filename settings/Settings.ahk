@@ -19,7 +19,7 @@ ShowSettings(page := 1, *)
     dialog.Transparency.Value := CONFIG.WindowTransparency
     dialog.ResultPosition.Value := CONFIG.ShowResultAtMouse
     dialog.Autostart.Value := IsAutostartEnabled()
-    window.Element("admin").Visible := !IS_PACKAGED
+    window.Element("adminRow").Visible := !IS_PACKAGED
     if IsObject(dialog.Admin)
         dialog.Admin.Value := CONFIG.RunAsAdmin
     dialog.ServiceList.Options(TRANSLATION_SERVICES, GetTranslationServiceIndex(CONFIG.TranslationService))
@@ -48,7 +48,7 @@ ShowSettings(page := 1, *)
         OnMessage(0x0100, HandleSettingsPageKeyDown)
         SelectSettingsPage(dialog, page)
         ApplyWindowTheme(window)
-        window.Show("w440 h370")
+        window.Show("w460 h400")
         window.Element("tab" page).Focus()
         ApplyWindowTransparency(window)
     } catch {

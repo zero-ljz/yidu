@@ -67,7 +67,7 @@ cd yidu
 
 应用窗口使用 AutoHotkey v2 直接调用 Sciter.JS，保留 Windows 原生标题栏、系统菜单和边框。源码已随附 x86、x64 两种运行库，按解释器位数自动加载。DLL 来自[官方 SDK 的固定版本](https://github.com/c-smile/sciter-js-sdk/tree/e3f9580f25a2ca09eca8b7a725c0af7ec4e80f54/bin/windows)，许可说明见 `third-party/sciter-LICENSE.txt`。
 
-使用 Ahk2Exe 编译时请选择 `YiDu.ico` 作为图标。便携发布时，在 EXE 旁保留 `YiDu.ico`、`ui`（HTML、CSS、JS 及对应位数的 `runtime` 子目录）和第三方许可。
+界面图标取自 [Microsoft Fluent UI System Icons](https://github.com/microsoft/fluentui-system-icons)（MIT 许可）。使用 Ahk2Exe 编译时请选择 `YiDu.ico` 作为图标。便携发布时，在 EXE 旁保留 `YiDu.ico`、`ui`（HTML、CSS、JS 及对应位数的 `runtime` 子目录）和第三方许可。
 
 ## 构建 MSIX
 
@@ -126,7 +126,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\run-speech-tests.ps1
 
 提交后显示译文区域，“翻译”按钮切换为“取消翻译”。翻译完成后可编辑译文，复制和朗读均使用当前文本。清空原文会取消请求并隐藏译文区域。
 
-翻译窗口默认宽 480、最小宽 440 个逻辑像素。翻译和朗读窗口均可拖动工具栏或页脚的空白处移动，也可拖动原生边框缩放。Sciter 内容区随每次窗口尺寸变化同步更新。
+翻译窗口默认宽 480、最小宽 440 个逻辑像素。各窗口在非最大化时均可拖动内容区的空白处移动。最大化后，拖动空白处会保持窗口原位。翻译和朗读窗口也可拖动原生边框缩放。Sciter 内容区随每次窗口尺寸变化同步更新。
 
 翻译窗口按内容和换行自动调整高度，最高为 740 个逻辑像素，并受当前屏幕工作区限制。超过容纳范围的文本可在编辑区内滚动查看。
 
@@ -144,7 +144,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\run-speech-tests.ps1
 
 原文和译文标题行均可朗读对应文本。播放期间可以暂停、继续或停止，状态与托盘同步。译文标题行右侧可复制，复制成功后图标会短暂显示为对勾。
 
-界面参考 shadcn/ui 的中性色、细边框和分段标签设计。深色模式使用石墨灰背景，输入区、滚动条、下拉箭头和展开列表跟随主题。
+窗口内容采用 WinUI 3 风格，保留 Windows 原生标题栏、系统菜单和边框。主操作按钮、输入框焦点和设置开关使用蓝色强调色，随浅色或深色主题调整。
 
 音色右侧的语速下拉框可直接选择 0.75×、1×、1.25×、1.5× 或 2×，默认 1×。修改后对下一次朗读生效。
 

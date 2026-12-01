@@ -1,6 +1,3 @@
-const icons = { swap: 0xe8ab, collapse: 0xe70e, expand: 0xe70d, speak: 0xe767,
-  stop: 0xe71a, clear: 0xe74d, paste: 0xe77f, copy: 0xe8c8, done: 0xe73e, pause: 0xe769, play: 0xe768 };
-
 const editMenuLabels = {
   "edit:undo": "撤销",
   "edit:cut": "剪切",
@@ -8,6 +5,11 @@ const editMenuLabels = {
   "edit:paste": "粘贴",
   "edit:selectall": "全选"
 };
+
+// The native hit test checks only the element under the pointer, never its ancestors.
+for (const surface of document.$$("body, main, header, nav, section, footer, .bar, .pane-head, .card, .row, .spacer")) {
+  surface.setAttribute("data-drag", surface.matches(".settings-content, .info") ? "scroll-area" : "window");
+}
 
 document.on("^popuprequest", event => {
   if (event.source?.tag !== "textarea" || event.target.tag !== "menu") return;
@@ -21,14 +23,14 @@ function setIconLabel(el, label) {
   const states = {"展开原文": "expand", "暂停": "pause", "继续": "play", "已复制": "done"};
   el.setAttribute("aria-label", label);
   el.setAttribute("title", label);
-  el.firstElementChild.textContent = String.fromCodePoint(icons[states[label] || el.getAttribute("data-icon")]);
+  el.setAttribute("data-glyph", states[label] || el.getAttribute("data-icon"));
 }
 // Use a single centered label for text and icon buttons at every DPI.
 for (const el of document.$$("button[data-action]:not([type=checkbox])")) {
   const label = el.textContent;
   const span = document.createElement("span");
   span.className = "caption";
-  span.textContent = label;
+  if (!el.hasAttribute("data-icon")) span.textContent = label;
   el.textContent = "";
   el.appendChild(span);
   if (el.hasAttribute("data-icon")) setIconLabel(el, label);
@@ -99,18 +101,3 @@ globalThis.appearance = function(dark) {
 };
 globalThis.focused = () => Window.this.focus?.closest("[id]")?.id || "";
 globalThis.hasPopup = () => document.$(":owns-popup") ? "1" : "0";
-
-if (document.$("body#screen-text")) {
-  const pane = document.$(".workspace"), output = document.$("#text");
-  function fitScreenText() {
-    const content = output.state.box("height", "content", "parent");
-    const available = pane.state.box("height", "inner", "parent");
-    output.style.height = Math.min(content, available) + "dip";
-  }
-  pane.on("size", fitScreenText);
-  globalThis.setScreenText = text => {
-    output.value = text;
-    fitScreenText();
-    return "";
-  };
-}

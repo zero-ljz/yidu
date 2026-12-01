@@ -1,28 +1,28 @@
-<div class="bar" data-drag="window">
+<div class="bar">
   <select id="from" title="源语言" data-change="from"></select>
   <button id="swap" class="tool" data-icon="swap" data-action="swap">交换语言</button>
   <select id="to" title="目标语言" data-change="to"></select>
-  <div class="spacer" data-drag="window"></div><select id="service" title="翻译服务" data-change="service"></select>
+  <div class="spacer"></div><select id="service" title="翻译服务" data-change="service"></select>
 </div>
-<main class="workspace" data-drag="window">
-  <div class="pane-head" data-drag="window">
+<main class="workspace">
+  <div class="pane-head">
     <h2>原文</h2><button id="toggle" class="tool" data-icon="collapse" data-action="toggle">收起原文</button>
-    <div class="spacer" data-drag="window"></div>
+    <div class="spacer"></div>
     <button id="saySource" class="tool" data-icon="speak" data-action="saySource">朗读原文</button>
     <button id="stopSource" class="tool" data-icon="stop" data-action="stop" hidden>停止</button>
     <button class="tool" data-icon="clear" data-action="clear">清空</button>
     <button class="tool" data-icon="paste" data-action="paste">粘贴</button>
   </div>
   <textarea id="source" data-input="source" novalue="输入或粘贴原文…"></textarea>
-  <div id="resultHead" class="pane-head" data-drag="window" hidden>
-    <h2>译文</h2><div class="spacer" data-drag="window"></div>
+  <div id="resultHead" class="pane-head" hidden>
+    <h2>译文</h2><div class="spacer"></div>
     <button id="sayResult" class="tool" data-icon="speak" data-action="sayResult">朗读译文</button>
     <button id="stopResult" class="tool" data-icon="stop" data-action="stop" hidden>停止</button>
     <button id="copy" class="tool" data-icon="copy" data-action="copy">复制结果</button>
   </div>
   <textarea id="result" data-input="result" readonly hidden></textarea>
 </main>
-<footer data-drag="window"><button id="pin" class="quiet" data-action="pin">钉住</button><div class="spacer" data-drag="window"></div>
+<footer><button id="pin" class="quiet" data-action="pin">钉住</button><div class="spacer"></div>
   <button data-action="close">关闭</button><button id="translate" class="primary" title="翻译（Ctrl+Enter）" data-action="translate">翻译</button>
 </footer>
 <div id="measure"></div>

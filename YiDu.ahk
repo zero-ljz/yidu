@@ -623,7 +623,7 @@ ShowAboutDialog(*)
     window.OnEvent("Escape", CloseAboutDialog)
     AboutGui := window
     ApplyWindowTheme(window)
-    window.Show("w400 h345")
+    window.Show("w400 h240")
     ApplyWindowTransparency(window)
 }
 
@@ -660,7 +660,7 @@ OpenOnlineServicesPrivacyDialog(firstRun := false)
     window.OnEvent("Escape", close)
     PrivacyGui := window
     ApplyWindowTheme(window)
-    window.Show("w480 h366")
+    window.Show("w480 h400")
     ApplyWindowTransparency(window)
 }
 
@@ -4024,7 +4024,7 @@ ApplyWindowTheme(guiObject)
     try {
         ; Windows 11 caption color (COLORREF). Earlier versions keep their system caption.
         caption := Buffer(4)
-        NumPut("UInt", dark ? 0x322c29 : 0xffffffff, caption)
+        NumPut("UInt", dark ? 0x202020 : 0xf3f3f3, caption)
         DllCall("dwmapi\DwmSetWindowAttribute", "Ptr", guiObject.Hwnd, "UInt", 35, "Ptr", caption, "UInt", 4)
         if DllCall("dwmapi\DwmSetWindowAttribute", "Ptr", guiObject.Hwnd, "UInt", 20, "Ptr", enabled, "UInt", 4)
             DllCall("dwmapi\DwmSetWindowAttribute", "Ptr", guiObject.Hwnd, "UInt", 19, "Ptr", enabled, "UInt", 4)

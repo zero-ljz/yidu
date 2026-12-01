@@ -37,15 +37,23 @@ class Sciter {
 
     static OnBackgroundDown(buttons, point, message, hwnd) {
         window := GuiFromHwnd(hwnd, true)
-        if !(window is SciterWindow) || hwnd != window.View || !window.Draggable
+        if !(window is SciterWindow) || hwnd != window.View || DllCall("IsZoomed", "Ptr", window.Hwnd)
             return
         ; SciterFindElement receives a Win32 POINT by value in physical client coordinates.
         x := (point << 48) >> 48, y := (point << 32) >> 48
         target := 0
         if DllCall(this.Fn(37), "Ptr", hwnd, "Int64", (y << 32) | (x & 0xffffffff), "Ptr*", &target)
             return
-        if !target || this.Attribute(target, "data-drag") != "window"
+        dragArea := target ? this.Attribute(target, "data-drag") : ""
+        if dragArea = ""
             return
+        if dragArea = "scroll-area" {
+            ; Sciter reports the scrolling container itself when its scrollbar is hit.
+            viewport := Buffer(16)
+            if DllCall(this.Fn(55), "Ptr", target, "Ptr", viewport, "UInt", 0x64) ; VIEW_RELATIVE | SCROLLABLE_AREA
+                || x >= NumGet(viewport, 8, "Int") || y >= NumGet(viewport, 12, "Int")
+                return
+        }
         pos := Buffer(8)
         NumPut("Int", x, "Int", y, pos)
         DllCall("ClientToScreen", "Ptr", hwnd, "Ptr", pos)
@@ -130,7 +138,6 @@ class SciterWindow extends Gui {
         super.__New("+0x02000000 " options, title)
         this.Actions := Map()
         this.PendingChanges := Map()
-        this.Draggable := page = "translation" || page = "speech" || page = "screen-text"
         try {
             this.View := DllCall("CreateWindowExW", "UInt", 0, "Str", Sciter.ClassName, "Ptr", 0,
                 "UInt", 0x50010000, "Int", 0, "Int", 0, "Int", 1, "Int", 1,
@@ -143,7 +150,8 @@ class SciterWindow extends Gui {
             this.Attached := true
             root := Sciter.Directory "\"
             html := '<html lang="zh-CN"><head><meta charset="utf-8"><style>'
-                . FileRead(root "theme.css", "UTF-8") '</style></head><body id="' page '">'
+                . FileRead(root "theme.css", "UTF-8") FileRead(root "fluent-icons.css", "UTF-8")
+                . '</style></head><body id="' page '">'
                 . FileRead(root page ".html", "UTF-8") '<script>'
                 . FileRead(root "view.js", "UTF-8") '</script></body></html>'
             bytes := Buffer(StrPut(html, "UTF-8"))
