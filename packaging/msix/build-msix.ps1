@@ -121,6 +121,9 @@ if (-not $sdkBin) {
 $makeAppx = Join-Path $sdkBin.FullName 'x64\MakeAppx.exe'
 $signTool = Join-Path $sdkBin.FullName 'x64\SignTool.exe'
 
+if ([IO.Path]::GetFullPath($layoutPath) -ne [IO.Path]::Combine($root, 'build', 'msix', 'layout')) {
+    throw "Unexpected layout path: $layoutPath"
+}
 if (Test-Path -LiteralPath $layoutPath) {
     Remove-Item -LiteralPath $layoutPath -Recurse -Force
 }
@@ -142,10 +145,15 @@ if ($compilerProcess.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $compiledPa
 Copy-Item -LiteralPath $iconPath -Destination (Join-Path $layoutPath 'YiDu.ico') -Force
 Copy-Item -LiteralPath (Join-Path $root 'LICENSE') -Destination (Join-Path $layoutPath 'LICENSE.txt') -Force
 
+$uiLayout = New-Item -ItemType Directory -Force -Path (Join-Path $layoutPath 'ui')
+Copy-Item -Path (Join-Path $root 'ui\*.html'), (Join-Path $root 'ui\*.css'), (Join-Path $root 'ui\*.js') -Destination $uiLayout
+$runtimeLayout = New-Item -ItemType Directory -Force -Path (Join-Path $uiLayout 'runtime\x64')
+Copy-Item -LiteralPath (Join-Path $root 'ui\runtime\x64\sciter.dll') -Destination $runtimeLayout
+
 # Include the corresponding application and LGPL helper sources for modification/recompilation.
 $sourceLayout = Join-Path $layoutPath 'source'
 New-Item -ItemType Directory -Force -Path $sourceLayout | Out-Null
-foreach ($sourceFile in @('YiDu.ahk', 'YiDu.ico', 'README.md', 'LICENSE', 'speech', 'settings', 'third-party')) {
+foreach ($sourceFile in @('YiDu.ahk', 'YiDu.ico', 'README.md', 'LICENSE', 'speech', 'settings', 'ui', 'third-party')) {
     Copy-Item -LiteralPath (Join-Path $root $sourceFile) -Destination $sourceLayout -Recurse -Force
 }
 

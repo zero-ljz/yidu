@@ -1,0 +1,106 @@
+html {
+  font: 14dip "Segoe UI", "Microsoft YaHei UI", sans-serif;
+  var(bg): #ffffff; var(fg): #18181b; var(muted): #71717a; var(subtle): #f4f4f5;
+  var(line): #e4e4e7; var(input): #d4d4d8; var(ring): #a1a1aa;
+  var(primary): #18181b; var(primary-hover): #27272a; var(primary-fg): #fafafa;
+  var(track): #f4f4f5; var(thumb): #a1a1aa; var(thumb-hover): #71717a;
+  var(focus): #666b74; var(danger): #b91c1c;
+  background: var(bg);
+}
+html[dark] {
+  var(bg): #292c32; var(fg): #f4f4f5; var(muted): #b4b8c1; var(subtle): #353941;
+  var(line): #3e434c; var(input): #535965; var(ring): #a4aab5;
+  var(primary): #fafafa; var(primary-hover): #e4e4e7; var(primary-fg): #18181b;
+  var(track): #25282e; var(thumb): #666c78; var(thumb-hover): #969da9;
+  var(focus): #a9b2c2; var(danger): #fca5a5;
+}
+body { margin: 0; flow: vertical; size: *; overflow: hidden; background: var(bg); color: var(fg); }
+[hidden] { display: none !important; }
+button[data-action]:not([type=checkbox]), select {
+  box-sizing: border-box; height: 32dip; min-height: 0; margin: 0;
+  padding: 0 12dip; border: 1dip solid var(input); border-radius: 4dip;
+  color: var(fg); background: var(bg); font: inherit; text-align: center;
+  flow: vertical; vertical-align: middle; white-space: nowrap; cursor: pointer;
+}
+button > span.caption { display: block; width: *; height: max-content; margin: * 0; text-align: center; }
+button[data-action]:hover, select:hover { background: var(subtle); }
+button:tab-focus { outline: 1dip solid var(ring); }
+select:focus, textarea:focus { border-color: var(focus); outline: none; box-shadow: none; }
+button:disabled { opacity: .45; cursor: default; }
+button.primary { background: var(primary); color: var(primary-fg); border-color: var(primary); font-weight: 600; }
+button.primary:hover { background: var(primary-hover); }
+button.quiet, button.tool, button.link { border-color: transparent; background: transparent; }
+button.quiet { color: var(muted); }
+button.quiet:hover, button.tool:hover, button[active] { color: var(fg); background: var(subtle); }
+button.tool { size: 26dip; padding: 0; color: var(muted); font: 14dip "Segoe Fluent Icons", "Segoe MDL2 Assets"; }
+button.link { height: 24dip; padding: 0; text-align: left; text-decoration: underline; }
+button.link:hover { color: var(muted); background: transparent; }
+
+select { flow: horizontal; text-align: left; padding: 0; }
+select > caption { width: *; height: *; padding: 0 0 0 8dip; margin: 0; vertical-align: middle; }
+select > button { width: 12dip; margin: 0 5dip 0 2dip; }
+select > popup { background: var(bg); color: var(fg); padding: 4dip; border: 1dip solid var(line); border-radius: 4dip; }
+option { padding: 3dip 8dip; color: var(fg); border-radius: 3dip; }
+option:current, option:hover { background: var(subtle); color: var(fg); }
+
+.bar, footer, .pane-head, .row, .tabs, dl > div { flow: horizontal; vertical-align: middle; }
+.spacer { width: *; }
+.bar { padding: 10dip 16dip; border-spacing: 5dip; border-bottom: 1dip solid var(line); }
+#from { width: 94dip; } #to { width: 120dip; } .bar > #service { width: 70dip; }
+.voice-bar { border-spacing: 8dip; } .voice-bar label { color: var(muted); }
+.workspace { display: block; flow: vertical; size: *; padding: 8dip 16dip 12dip; }
+.pane-head { height: 26dip; margin-bottom: 5dip; border-spacing: 2dip; }
+h2 { margin: 0; color: var(fg); font-size: 14dip; font-weight: 600; }
+#resultHead { margin-top: 9dip; }
+textarea, #measure { font: 15dip "Segoe UI", "Microsoft YaHei UI"; line-height: 1.5em; overflow-wrap: break-word; }
+textarea { display: block; size: *; min-height: 0; padding: 8dip 10dip; border: 1dip solid var(input);
+  border-radius: 4dip; color: var(fg); background: var(bg); overflow-y: auto; }
+textarea:empty { color: var(muted); }
+#measure { position: absolute; left: 0; top: 0; white-space: pre-wrap; visibility: hidden; }
+footer { border-top: 1dip solid var(line); padding: 9dip 16dip; border-spacing: 7dip; }
+footer > button:not(.quiet) { min-width: 68dip; }
+footer > button.quiet { padding: 0 10dip; }
+
+.tabs { margin: 12dip 16dip 0; width: *; height: 30dip; padding: 2dip;
+  background: var(subtle); border-radius: 3dip; border-spacing: 2dip; }
+.tabs > button { width: *; height: 30dip; padding: 0 10dip; border-color: transparent; background: transparent; color: var(muted); }
+.tabs > button[active] { background: var(bg); border-color: var(line); color: var(fg); font-weight: 600; }
+.settings-content, .info { display: block; flow: vertical; size: *; overflow-y: auto; padding: 9dip 16dip; }
+.row { padding: 5dip 0; border-spacing: 10dip; }
+.row label { width: 88dip; }
+.row > select, .row > button { width: *; }
+button[type=checkbox] { display: block; font: inherit; color: var(fg); cursor: pointer; margin: 10dip 0; }
+.disclosure { margin-top: 6dip; border-top: 1dip solid var(line); }
+p { margin: 8dip 0; color: var(muted); line-height: 1.55em; }
+#error { color: var(danger); white-space: pre-wrap; }
+.info { padding: 16dip 20dip; }
+h1 { margin: 0; font-size: 23dip; font-weight: 600; }
+.subtitle { margin: 3dip 0 10dip; }
+dl { margin: 0; padding: 10dip 0 0; border-top: 1dip solid var(line); }
+dl > div { height: 25dip; border-spacing: 12dip; }
+dt { width: 76dip; color: var(muted); }
+dd { margin: 0; }
+.notice { padding: 10dip 12dip; margin-top: 12dip; border: 1dip solid var(line); border-radius: 4dip; background: var(subtle); }
+
+html[dark] textarea, html[dark] select { background: #25282e; }
+/* Sciter draws the arrow and scrollbars in the view, including list popups. */
+select > button {
+  background: transparent; foreground-image: url(stock:chevron-down);
+  foreground-size: 9dip 5dip; foreground-position: 50% 50%; foreground-repeat: no-repeat;
+  fill: var(muted); stroke: none;
+}
+select:hover > button, select:focus > button { fill: var(fg); }
+
+@set yidu-scroll {
+  .prev, .next { display: none; }
+  .base, .prev-page, .next-page, .corner { background: var(track); }
+  .slider { background: var(thumb); border: 2dip solid var(track); border-radius: 3dip; }
+  .slider:hover { background: var(thumb-hover); }
+  .slider:active { background: var(fg); }
+}
+@set yidu-v-scroll < yidu-scroll { .base { width: 10dip; } }
+@set yidu-h-scroll < yidu-scroll { .base { height: 10dip; } }
+* { vertical-scrollbar: yidu-v-scroll; horizontal-scrollbar: yidu-h-scroll; }
+
+.voice-bar > #selector { width: *; min-width: 0; }
+.voice-bar > .spacer { width: 4dip; }

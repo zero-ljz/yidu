@@ -1,0 +1,28 @@
+<nav class="tabs">
+  <button id="tab1" data-action="page1">常规</button><button id="tab2" data-action="page2">翻译与朗读</button><button id="tab3" data-action="page3">快捷键</button>
+</nav>
+<main class="settings-content">
+  <section id="page1">
+    <div class="row"><label for="theme">界面主题</label><select id="theme" data-change="preview"></select></div>
+    <button type="checkbox" id="transparency" data-action="preview">窗口半透明</button>
+    <button type="checkbox" id="atMouse">翻译结果显示在鼠标旁</button>
+    <button type="checkbox" id="startup">开机自启</button>
+    <button type="checkbox" id="admin">以管理员身份启动（重启后生效）</button>
+  </section>
+  <section id="page2" hidden>
+    <div class="row"><label for="service">翻译服务</label><select id="service"></select></div>
+    <div class="row"><label for="voice">朗读音色</label><select id="voice"></select></div>
+    <div class="row"><label for="speed">朗读速度</label><select id="speed"></select></div>
+    <div class="disclosure"><button type="checkbox" id="consent">同意使用在线翻译和在线朗读</button>
+    <p>翻译文本会发送到所选翻译服务，朗读文本会发送到 Microsoft 在线语音服务。请勿提交敏感内容。</p>
+    <button class="link" data-action="policy">查看完整隐私政策</button></div>
+  </section>
+  <section id="page3" hidden>
+    <div class="row"><label for="translationKey">翻译</label><button id="translationKey" data-action="translationKey"></button></div>
+    <div class="row"><label for="speechKey">朗读</label><button id="speechKey" data-action="speechKey"></button></div>
+    <p>点击快捷键后按下新的组合键。Esc 取消，Backspace 清除。</p>
+  </section>
+  <p id="error" hidden></p>
+</main>
+<footer><button class="quiet" data-action="defaults">恢复默认</button><div class="spacer"></div>
+  <button data-action="close">取消</button><button id="save" class="primary" data-action="save">确定</button></footer>

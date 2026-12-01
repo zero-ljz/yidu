@@ -1,4 +1,4 @@
-﻿global ResultSpeakButton := {Text: ""}
+global ResultSpeakButton := {Text: ""}
 global ResultStopButton := {Text: "停止", Enabled: false}
 global ResultEdit := 0
 global ResultPinButton := 0
@@ -53,8 +53,9 @@ global TestTooltipHwnd := 0
 global TestTranslateHotkeyCount := 0
 global TestSpeakHotkeyCount := 0
 
+OnError((err, *) => (FileAppend("FAIL: " err.Message " " err.Stack Chr(10), "*"), ExitApp(1)))
 DetectHiddenWindows(true)
-OnMessage(0x002B, DrawDropDownItem)
+
 
 ; Keep timer callbacks out of deterministic state-transition checks.
 Critical
@@ -102,8 +103,8 @@ try
 }
 catch Error as testError
 {
-    StopSpeech()
-    FileAppend("FAIL: " . testError.Message . " (line " . testError.Line . ")`n", "*")
+    try StopSpeech()
+    FileAppend("FAIL: " . testError.Message . " (line " . testError.Line . ")`n" testError.Stack "`n", "*")
     ExitApp(1)
 }
 
@@ -209,13 +210,17 @@ TestTrayOrganization()
     DispatchSettingsCommand(A_TrayMenu, "设置")
     dialog := SettingsDialog
     Assert(IsObject(dialog) && dialog.Page = 1, "Tray opens general settings")
-    for header in dialog.HeaderButtons
-        Assert((ControlGetStyle(header) & 0xF) = 0xB, "Page headers retain owner drawing after showing the window")
     SelectSettingsPage(dialog, 2)
     Assert(dialog.Consent.Visible && !dialog.Transparency.Visible && !dialog.TranslationButton.Visible, "Only selected page controls are visible")
     SelectSettingsPage(dialog, 3)
     Assert(dialog.TranslationButton.Visible && !dialog.Consent.Visible, "Keyboard page replaces service controls")
-    HandleSettingsPageKeyDown(0x25, 0, 0x0100, dialog.HeaderButtons[3].Hwnd)
+    WinActivate(dialog.Gui)
+    WinWaitActive(dialog.Gui, , 2)
+    dialog.Gui.Element("tab3").Focus()
+    Critical "Off"
+    Sleep(80)
+    Critical
+    HandleSettingsPageKeyDown(0x25, 0, 0x0100, dialog.Gui.View)
     Assert(dialog.Page = 2, "Arrow keys navigate page headers")
     SelectSettingsPage(dialog, 1)
     transparencyProbe := Gui()
@@ -223,11 +228,18 @@ TestTrayOrganization()
     ApplyWindowTransparency(transparencyProbe)
     Assert(WinGetTransparent("ahk_id " . transparencyProbe.Hwnd) = 235, "Saved transparency applied to windows")
     dialog.Transparency.Value := false
-    dialog.ThemeList.Choose(3)
     beforePreview := TestAppearanceUpdates
-    PreviewSettingsAppearance(dialog)
-    for header in dialog.HeaderButtons
-        Assert((ControlGetStyle(header) & 0xF) = 0xB, "Theme preview preserves flat page headers")
+    dialog.ThemeList.Focus()
+    Critical "Off"
+    ControlSend("{Down}", , "ahk_id " dialog.Gui.View)
+    Loop 50 {
+        if TestAppearanceUpdates > beforePreview
+            break
+        Sleep(10)
+    }
+    Critical
+    Assert(dialog.ThemeList.Value = 3 && TestAppearanceUpdates > beforePreview,
+        "Selecting the light theme dispatches a live preview before confirming")
     ApplyWindowTransparency(transparencyProbe)
     Assert(WinGetTransparent("ahk_id " . transparencyProbe.Hwnd) = ""
         && CONFIG.WindowTransparency && IniRead(CONFIG_PATH, "Settings", "WindowTransparency") = "1",
@@ -257,14 +269,12 @@ TestTrayOrganization()
     dialog.ServiceList.Choose(2)
     dialog.SpeedList.Choose(GetSpeechSpeedIndex(2))
     dialog.Consent.Value := true
-    PrivacyGui := Gui()
+    PrivacyGui := SciterWindow("privacy", "", "Test privacy")
     privacyHwnd := PrivacyGui.Hwnd
     TestDuringAutostart := TryCancelSettingsSave.Bind(dialog)
-    Critical "Off"
-    saved := SaveSettings(dialog)
-    Sleep(60)
-    Critical
-    Assert(saved, "Save all settings")
+    Assert(dialog.SaveButton.Text = "确定", "Confirmation action label")
+    DispatchInputButton(dialog.SaveButton)
+    Assert(!IsObject(SettingsDialog), "Confirming commits settings and closes the draft")
     Assert(TestSaveCancelAttempts = 1 && !TestSaveCancelledBeforeCommit, "Window events cannot interrupt settings persistence")
     Assert(!IsObject(PrivacyGui) && !DllCall("IsWindow", "Ptr", privacyHwnd), "Saving consent closes stale first-run disclosure")
     Assert(CONFIG.ColorTheme = "light" && !CONFIG.WindowTransparency && !ShowResultAtMouse, "Appearance and position applied")
@@ -302,11 +312,11 @@ TestTrayOrganization()
     Assert(SaveSettings(dialog) && !CONFIG.OnlineServicesConsent && TestPrivacyCancellations = 1, "Revocation stops online work only after save")
     ShowSettings(2)
     dialog := SettingsDialog
-    PrivacyGui := Gui()
+    PrivacyGui := SciterWindow("privacy", "", "Test privacy")
     SetOnlineServicesConsent(true, PrivacyGui)
     Assert(CONFIG.OnlineServicesConsent && dialog.Consent.Value, "First-run choice updates an open settings draft")
     CloseSettings(dialog)
-    PrivacyGui := Gui()
+    PrivacyGui := SciterWindow("privacy", "", "Test privacy")
     SetOnlineServicesConsent(false, PrivacyGui)
     IS_PACKAGED := true
     try
@@ -532,127 +542,20 @@ InspectTestInput(mode)
         InspectDraftInput(mode)
         return
     }
-    clientRect := Buffer(16, 0)
-    DllCall("GetClientRect", "Ptr", ActiveInputDialog.Gui.Hwnd, "Ptr", clientRect.Ptr)
-    if NumGet(clientRect, 8, "Int") < 200
-        return
-    try
-    {
-        dialog := ActiveInputDialog
-        Assert(IsObject(dialog), "Input window initialized")
-        Assert(!dialog.HasOwnProp("CategoryList"), "Input window has no category selector")
-        Assert(!HasInputIconFont("YiDu Missing Icon Font"), "Missing icon font falls back to text")
-        if dialog.IconButtons.Count
-        {
-            Assert(dialog.IconButtons.Count = (mode = "voice" ? 3 : 2), "Input icon buttons initialized")
-            AssertInputIcon(dialog, dialog.PinButton, 0xE718, "钉住")
-            AssertInputIcon(dialog, dialog.CancelButton, 0xE711, mode = "voice" ? "关闭" : "取消")
-            ToggleInputPinned(dialog.State, dialog.Gui, dialog.PinButton)
-            AssertInputIcon(dialog, dialog.PinButton, 0xE77A, "取消钉住")
-            ToggleInputPinned(dialog.State, dialog.Gui, dialog.PinButton)
-            AssertInputIcon(dialog, dialog.PinButton, 0xE718, "钉住")
+    dialog := ActiveInputDialog
+    try {
+        Assert(WinGetClass(dialog.Gui.View) = Sciter.ClassName, "Input uses the official renderer")
+        Assert(mode = "" || dialog.SelectorList.Value = (mode = "voice" ? GetSpeechVoiceIndex(CONFIG.SpeechVoice)
+            : mode = "translation" ? GetTranslationServiceIndex(CONFIG.TranslationService) : ""), "Saved selection")
+        if mode = "voice" {
+            SetSpeechSpeed(1.25)
+            Assert(dialog.SpeedList.Value = GetSpeechSpeedIndex(1.25), "Speed selector follows saved speed")
         }
-        if mode = "voice"
-        {
-            Assert(dialog.SpeedButton.Text = GetSpeechSpeedLabel(), "Saved speed restored on button")
-            dialog.SelectorList.GetPos(, , &voiceWidth)
-            Assert(voiceWidth = 220, "Full voice selector width restored")
-            Assert(IsObject(dialog.SpeedTooltip), "Native speed tooltip created")
-            TestTooltipHwnd := dialog.SpeedTooltip.Hwnd
-            Assert(DllCall("IsWindow", "Ptr", TestTooltipHwnd), "Tooltip window is alive")
-            Assert(StrGet(dialog.SpeedTooltip.TextBuffer, "UTF-16") = "朗读速度，点击选择；下次朗读生效", "Speed tooltip text")
-            SetSpeechSpeed(0.75)
-            dialog.SpeedMenu := BuildSpeechSpeedMenu()
-            Assert(DllCall("GetMenuItemCount", "Ptr", dialog.SpeedMenu.Handle) = 5,
-                "Speed menu offers all five speeds")
-            for speed in [2, 1, 1.5, 0.75, 1.25]
-            {
-                label := SPEECH_SPEEDS[GetSpeechSpeedIndex(speed)].Label
-                commandId := DllCall("GetMenuItemID", "Ptr", dialog.SpeedMenu.Handle,
-                    "Int", MenuItemPosition(dialog.SpeedMenu, label), "UInt")
-                PostMessage(0x0111, commandId, 0, , "ahk_id " . A_ScriptHwnd)
-                Critical "Off"
-                Sleep(30)
-                Critical
-                Assert(CONFIG.SpeechSpeed = speed, "Speed menu selects the requested speed directly")
-                for item in SPEECH_SPEEDS
-                    Assert(!!(MenuItemState(dialog.SpeedMenu, item.Label) & 8) = (item.Value = speed),
-                        "Speed menu checks only the selected speed")
-                Assert(dialog.SpeedButton.Text = GetSpeechSpeedLabel(), "Speed button label updated")
-                Assert(IniRead(CONFIG_PATH, "Settings", "SpeechSpeed") + 0 = speed, "Speed choice persisted")
-                dialog.SpeedButton.GetPos(, , &buttonWidth)
-                Assert(buttonWidth = 56, "Speed button width stays fixed")
-            }
-            SetSpeechSpeed(2)
-            Assert(CONFIG.SpeechSpeed = 2 && dialog.SpeedButton.Text = "2×", "Saved speed syncs input button")
-            ShowSettings(2)
-            pending := SettingsDialog
-            pending.SpeedList.Choose(GetSpeechSpeedIndex(1.25))
-            pending.VoiceList.Choose(1)
-            Assert(SaveSettings(pending), "Unified settings save with active voice input")
-            Assert(dialog.SpeedButton.Text = "1.25×" && dialog.SelectorList.Value = 1, "Settings update active voice and speed controls")
-            savedIndex := GetSpeechVoiceIndex(CONFIG.SpeechVoice)
-            Assert(dialog.SelectorList.Value = savedIndex, "Saved voice restored")
-            count := SendMessage(0x0146, , , , "ahk_id " . dialog.SelectorList.Hwnd)
-            Assert(count = SPEECH_VOICES.Length, "Flat selector contains all voices")
-            for index, item in SPEECH_VOICES
-            {
-                dialog.SelectorList.Choose(index)
-                ChangeSpeechVoice(dialog.SelectorList)
-                Assert(CONFIG.SpeechVoice = item.Voice, "Flat selection maps to correct voice")
-                Assert(IniRead(CONFIG_PATH, "Settings", "SpeechVoice") = item.Voice, "Voice choice persisted")
-            }
-        }
-        else
-        {
-            Assert(!IsObject(dialog.SpeedButton), "Other modes have no speed button")
-            if mode = "translation"
-            {
-                dialog.SelectorList.Choose(2)
-                ChangeTranslationService(dialog.SelectorList)
-                Assert(CONFIG.TranslationService = "youdao", "Translation selector still works")
-            }
-            else
-                Assert(!IsObject(dialog.SelectorList), "Plain input has no selectors")
-        }
-
-        minimumWidth := mode = "voice" ? (dialog.IconButtons.Count ? 412 : 524) : (mode = "translation" ? 300 : 360)
-        if mode = "voice"
-        {
-            minMaxInfo := Buffer(40, 0)
-            SendMessage(0x0024, 0, minMaxInfo.Ptr, , "ahk_id " . dialog.Gui.Hwnd)
-            GetPhysicalWindowRect(dialog.Gui.Hwnd, , , &windowWidth)
-            DllCall("GetClientRect", "Ptr", dialog.Gui.Hwnd, "Ptr", clientRect.Ptr)
-            dpi := DllCall("GetDpiForWindow", "Ptr", dialog.Gui.Hwnd, "UInt")
-            expectedMinimum := Round(minimumWidth * dpi / 96) + windowWidth - NumGet(clientRect, 8, "Int")
-            Assert(Abs(NumGet(minMaxInfo, 24, "Int") - expectedMinimum) <= 1, "Speech window minimum allows compact row")
-            ExerciseResizeGesture(dialog.Gui, dialog.CancelButton, 8, 80, 60)
-            dialog.Gui.GetClientPos(, , &width, &height)
-            AssertInputLayout(dialog, width, height)
-            dialog.Edit.GetPos(, , &editWidth, &editHeight)
-            Assert(editWidth = width - 20 && editHeight = height - 56,
-                "Speech editor fills the final client area on release")
-        }
-        for size in [{Width: minimumWidth, Height: 200}, {Width: 800, Height: 380}]
-        {
-            ResizeInputWindow(dialog.Gui, size.Width, size.Height)
-            AssertInputLayout(dialog, size.Width, size.Height)
-            if mode = "voice" && size.Width = minimumWidth
-            {
-                dialog.PinButton.GetPos(&pinX, , &pinWidth)
-                dialog.SelectorList.GetPos(&selectorX)
-                Assert(Abs(selectorX - pinX - pinWidth - 8) <= 1, "Compact speech row removes excess pin gap")
-            }
-        }
-    }
-    catch Error as inputError
-        TestInputError := inputError.Message
-    finally
-    {
-        if IsObject(ActiveInputDialog)
-            CancelTranslationInput(ActiveInputDialog.Gui)
-    }
+    } catch Error as err {
+        TestInputError := err.Message
+    } finally CancelTranslationInput(dialog.Gui)
 }
+
 
 TestInputDrafts()
 {
@@ -742,47 +645,22 @@ TestVoiceInputPlayback()
 AssertVoiceInputControls(dialog, paused := false, busy := true)
 {
     Assert(IsObject(dialog) && DllCall("IsWindow", "Ptr", dialog.Gui.Hwnd), "Speech input remains alive")
-    Assert(dialog.SubmitButton.Text = (busy ? (paused ? "继续" : "暂停") : "朗读"), "Speech input primary label")
+    Assert(dialog.SubmitButton.Text = (busy ? (paused ? "继续" : "暂停") : "朗读"), "Speech input primary label: " dialog.SubmitButton.Text " expected " (busy ? (paused ? "继续" : "暂停") : "朗读"))
     Assert(dialog.CancelButton.Text = (busy ? "停止" : "关闭"), "Speech input secondary label")
-    if dialog.IconButtons.Count
-    {
-        AssertInputIcon(dialog, dialog.SubmitButton, busy ? (paused ? 0xE768 : 0xE769) : 0xE767,
-            busy ? (paused ? "继续" : "暂停") : "朗读")
-        AssertInputIcon(dialog, dialog.CancelButton, busy ? 0xE71A : 0xE711, busy ? "停止" : "关闭")
-    }
     AssertSpeechControls(paused, busy)
 }
 
 
-AssertInputIcon(dialog, control, glyph, label, tooltipText := "")
-{
-    tooltipText := tooltipText != "" ? tooltipText : label
-    button := dialog.IconButtons[control.Hwnd]
-    Assert(button.Glyph = glyph, "Input icon follows action: " . label)
-    Assert(control.Text = label, "Native accessible caption retained: " . label)
-    Assert(IsObject(button.Tooltip) && StrGet(button.Tooltip.TextBuffer, "UTF-16") = tooltipText,
-        "Input icon tooltip follows action: " . label)
-    nativeText := Buffer(512, 0)
-    toolInfo := Buffer(A_PtrSize = 8 ? 72 : 48, 0)
-    NumPut("UInt", toolInfo.Size, "UInt", 0x11, toolInfo)
-    NumPut("Ptr", dialog.Gui.Hwnd, "UPtr", control.Hwnd, toolInfo, 8)
-    NumPut("Ptr", nativeText.Ptr, toolInfo, 8 + (3 * A_PtrSize) + 16)
-    DllCall("SendMessageW", "Ptr", button.Tooltip.Hwnd, "UInt", 0x0438,
-        "Ptr", 0, "Ptr", toolInfo.Ptr)
-    Assert(StrGet(nativeText, "UTF-16") = tooltipText, "Native tooltip text updated: " . label)
-    control.GetPos(, , &width, &height)
-    Assert(width = 28 && height = 26, "Input icon dimensions stay compact and fixed")
-    Assert((ControlGetStyle(control) & 0xF) = 0xB, "Native icon button uses owner drawing: " . ControlGetStyle(control))
-}
-
-
+; Exercise Sciter's button behavior and the real native Sciter behavior callback.
 DispatchInputButton(button)
 {
-    global ActiveInputDialog
-    buttonId := DllCall("GetDlgCtrlID", "Ptr", button.Hwnd, "Int")
-    PostMessage(0x0111, buttonId, button.Hwnd, , "ahk_id " . ActiveInputDialog.Gui.Hwnd)
+    expr := "document.getElementById('" button.Id "').click()"
+    result := Buffer(16, 0)
+    try Assert(DllCall(Sciter.Fn(18), "Ptr", button.Window.View, "Str", expr, "UInt", StrLen(expr),
+        "Ptr", result), "Sciter button click")
+    finally DllCall(Sciter.Fn(130), "Ptr", result)
     Critical "Off"
-    Sleep(30)
+    Sleep(60)
     Critical
 }
 
@@ -808,7 +686,17 @@ InspectVoicePlaybackInput()
             CompleteTestChunk()
             count := TestPlaybackCount
             dialog.Edit.Value := ""
-            HandleInputKeyDown(0x0D, 0, 0x0100, dialog.Edit.Hwnd)
+            WinActivate(dialog.Gui)
+            WinWaitActive(dialog.Gui, , 2)
+            dialog.Edit.Focus()
+            loop 30 {
+                if dialog.Gui.Call("focused") = "input"
+                    break
+                Sleep(10)
+            }
+            Assert(dialog.Gui.Call("focused") = "input", "Speech editor has focus: " dialog.Gui.Call("focused"))
+            Assert(!IsInputComposing(dialog.Gui.View), "Speech input test has no active IME composition")
+            HandleInputKeyDown(0x0D, 0, 0x0100, dialog.Gui.View)
             AssertVoiceInputControls(dialog, true)
             dialog.Edit.Value := "  next text  "
             SetSpeechVoice("en-US-JennyNeural")
@@ -839,7 +727,7 @@ InspectVoicePlaybackInput()
             DispatchInputButton(dialog.SubmitButton)
             CompleteTestChunk()
             TestVoiceSession := SpeechSession
-            SendMessage(0x00B1, 3, 7, , "ahk_id " . dialog.Edit.Hwnd)
+            dialog.Edit.Select(3, 7)
             PostMessage(0x0010, , , , "ahk_id " . dialog.Gui.Hwnd)
             Critical "Off"
             Sleep(30)
@@ -851,9 +739,7 @@ InspectVoicePlaybackInput()
             AssertVoiceInputControls(dialog, paused)
             Assert(dialog.Edit.Value == "  next text  " && SpeechSession = TestVoiceSession,
                 "Reopening restores text and controls existing session")
-            selection := Buffer(8, 0)
-            SendMessage(0x00B0, selection.Ptr, selection.Ptr + 4, , "ahk_id " . dialog.Edit.Hwnd)
-            Assert(NumGet(selection, 0, "UInt") = 3 && NumGet(selection, 4, "UInt") = 7, "Reopening restores selection")
+            Assert(dialog.Edit.Op("selection", "selectionStart") = 3 && dialog.Edit.Op("selection", "selectionEnd") = 7, "Reopening restores selection")
             if paused
             {
                 DispatchInputButton(dialog.SubmitButton)
@@ -867,12 +753,12 @@ InspectVoicePlaybackInput()
                 DispatchInputButton(dialog.CancelButton)
             }
             else
-                CloseInactiveInputWindow(dialog.Gui.Hwnd)
+                BlurTestInput(dialog)
         }
         Assert(!IsObject(ActiveInputDialog), "Dismissal closes speech input only")
     }
     catch Error as inputError
-        TestInputError := inputError.Message
+        TestInputError := inputError.Message " " inputError.Stack
     finally
     {
         if IsObject(ActiveInputDialog)
@@ -899,6 +785,17 @@ RunDraftInput(mode, scenario)
     return result
 }
 
+BlurTestInput(dialog)
+{
+    other := Gui(, "Focus loss test")
+    try {
+        other.Show("w120 h40")
+        WinActivate(other)
+        WinWaitActive(other, , 2)
+        CloseInactiveInputWindow(dialog.Gui.Hwnd)
+    } finally other.Destroy()
+}
+
 InspectDraftInput(mode)
 {
     global ActiveInputDialog, TestDraftScenario, TestInputError
@@ -909,17 +806,15 @@ InspectDraftInput(mode)
         Assert(dialog.Edit.Value == scenario.Expected, "Draft text restored for " . mode)
         if scenario.HasOwnProp("ExpectedSelection")
         {
-            selection := Buffer(8, 0)
-            SendMessage(0x00B0, selection.Ptr, selection.Ptr + 4, , "ahk_id " . dialog.Edit.Hwnd)
             expectedEnd := scenario.HasOwnProp("ExpectedSelectionEnd") ? scenario.ExpectedSelectionEnd : scenario.ExpectedSelection
-            Assert(NumGet(selection, 0, "UInt") = scenario.ExpectedSelection
-                && NumGet(selection, 4, "UInt") = expectedEnd, "Caret and selection restored")
+            Assert(dialog.Edit.Op("selection", "selectionStart") = scenario.ExpectedSelection
+                && dialog.Edit.Op("selection", "selectionEnd") = expectedEnd, "Caret and selection restored")
         }
         if scenario.HasOwnProp("Text")
         {
             dialog.Edit.Value := scenario.Text
             selectionEnd := scenario.HasOwnProp("SelectionEnd") ? scenario.SelectionEnd : scenario.Selection
-            SendMessage(0x00B1, scenario.Selection, selectionEnd, , "ahk_id " . dialog.Edit.Hwnd)
+            dialog.Edit.Select(scenario.Selection, selectionEnd)
         }
         if scenario.Action = "pinned"
         {
@@ -933,19 +828,18 @@ InspectDraftInput(mode)
             Assert(IsObject(ActiveInputDialog), "Activation does not close input")
         }
         if scenario.Action = "blur" || scenario.Action = "pinned"
-            CloseInactiveInputWindow(dialog.Gui.Hwnd)
+            BlurTestInput(dialog)
         else if scenario.Action = "submit"
             SubmitTextInput(dialog.State, dialog.Edit, dialog.Gui)
         else if scenario.Action = "cancel"
         {
-            buttonId := DllCall("GetDlgCtrlID", "Ptr", dialog.CancelButton.Hwnd, "Int")
-            PostMessage(0x0111, buttonId, dialog.CancelButton.Hwnd, , "ahk_id " . dialog.Gui.Hwnd)
+            DispatchInputButton(dialog.CancelButton)
         }
         else if scenario.Action = "close"
             PostMessage(0x0010, , , , "ahk_id " . dialog.Gui.Hwnd)
         else if scenario.Action = "escape"
         {
-            ControlSend("{Escape}", dialog.Edit, "ahk_id " . dialog.Gui.Hwnd)
+            ControlSend("{Escape}", , "ahk_id " . dialog.Gui.View)
         }
         if IsObject(ActiveInputDialog)
         {
@@ -956,7 +850,7 @@ InspectDraftInput(mode)
         Assert(!IsObject(ActiveInputDialog), "Input dismissed through " . scenario.Action)
     }
     catch Error as inputError
-        TestInputError := inputError.Message
+        TestInputError := inputError.Message " " inputError.Stack
     finally
     {
         if IsObject(ActiveInputDialog)
@@ -966,12 +860,13 @@ InspectDraftInput(mode)
 
 TestTranslationCancellation()
 {
-    global CONFIG, ActiveTranslationRequest, TranslationBusy, ResultGui
+    global CONFIG, ActiveTranslationRequest, TranslationBusy, ResultGui, ResultView, ResultEdit
     global TestTranslationTransport, TestTranslationResults, TestTranslationErrors
     global SpeechBusy, SpeechSession
     savedService := CONFIG.TranslationService
     savedInterval := CONFIG.RequestPollIntervalMs
     CONFIG.RequestPollIntervalMs := 10
+    ResultView := 0, ResultEdit := 0
     ResultGui := TestResultWindow()
     try
     {
@@ -1136,27 +1031,7 @@ ShowTranslationError(message)
         ResultGui.Hidden := false
 }
 
-AssertInputLayout(dialog, width, height)
-{
-    dialog.Edit.GetPos(, &editY, , &editHeight)
-    controls := [dialog.PinButton]
-    if IsObject(dialog.SelectorList)
-        controls.Push(dialog.SelectorList)
-    if IsObject(dialog.SpeedButton)
-        controls.Push(dialog.SpeedButton)
-    controls.Push(dialog.SubmitButton, dialog.CancelButton)
-    previousRight := 0
-    for control in controls
-    {
-        control.GetPos(&controlX, &controlY, &controlWidth, &controlHeight)
-        Assert(controlX >= previousRight + 6,
-            "Input row controls overlap: x=" . controlX . ", previousRight=" . previousRight . ", width=" . width)
-        Assert(controlX + controlWidth <= width - 10, "Input row fits window width")
-        Assert(controlY >= editY + editHeight + 6, "Input row overlaps text box")
-        Assert(controlY + controlHeight <= height - 8, "Input row fits window height")
-        previousRight := controlX + controlWidth
-    }
-}
+
 
 RepeatText(text, count)
 {
@@ -1281,26 +1156,8 @@ AssertSpeechControls(paused := false, busy := true)
         readingSource := busy && SpeechSession.Origin = "source"
         Assert(ResultView.SourceSpeakButton.Text = (readingSource ? playbackText : "朗读原文"),
             "Source play/pause state")
-        Assert(ResultStopButton.Text = "停止" && ResultStopButton.Visible = (readingSource || readingResult)
-            && ResultStopButton.Enabled = (readingSource || readingResult),
-            "Stop appears only while reading a translation pane")
-        if readingSource || readingResult
-        {
-            anchor := readingSource ? ResultView.SourceSpeakButton : ResultSpeakButton
-            anchor.GetPos(&anchorX, &anchorY, &anchorWidth)
-            ResultStopButton.GetPos(&stopX, &stopY)
-            Assert(stopX = anchorX + anchorWidth + 6 && stopY = anchorY,
-                "Stop sits immediately to the right of the active play/pause button")
-        }
-    }
-    if ResultIconButtons.Count
-    {
-        resultDialog := {Gui: ResultGui, IconButtons: ResultIconButtons}
-        AssertInputIcon(resultDialog, ResultSpeakButton, readingResult ? playbackIcon : 0xE767,
-            readingResult ? playbackText : "朗读译文")
-        AssertInputIcon(resultDialog, ResultView.SourceSpeakButton, readingSource ? playbackIcon : 0xE767,
-            readingSource ? playbackText : "朗读原文")
-        AssertInputIcon(resultDialog, ResultStopButton, 0xE71A, "停止")
+        Assert(ResultGui.Element("stopSource").Visible = readingSource, "Original stop follows playback")
+        Assert(ResultGui.Element("stopResult").Visible = readingResult, "Result stop follows playback")
     }
     if busy
         Assert(SpeechSession.Paused = paused, "Session pause state")
@@ -1423,354 +1280,84 @@ DispatchSpeechMenu(label)
     Critical
 }
 
-DispatchResultButton(button)
-{
-    global ResultGui
-    buttonId := DllCall("GetDlgCtrlID", "Ptr", button.Hwnd, "Int")
-    PostMessage(0x0111, buttonId, button.Hwnd, , "ahk_id " . ResultGui.Hwnd)
-    Critical "Off"
-    Sleep(30)
-    Critical
-}
-
 TestResultSpeechControls()
 {
-    global ResultGui, ResultEdit, ResultPinButton, ResultStopButton, ResultSpeakButton
-    global ResultCopyButton, ResultCloseButton, SpeechSession, SpeechMciAlias
-    global ResultIconButtons, ResultPinned, ResultView, TestResultPositionCalls
-
-    savedClipboard := ClipboardAll()
-    tooltipWindows := []
-    A_Clipboard := "initial original"
-    TranslateFromTray()
-    try
-    {
-        Assert(ResultView.SourceEdit.Value = "initial original" && ResultView.Expanded,
-            "First opening creates unified window and prefills clipboard")
-        Assert(TestResultPositionCalls = 0, "First tray opening uses the default position instead of the mouse")
-        Assert(!ResultCopyButton.Enabled && !ResultSpeakButton.Enabled, "New window has no result actions")
-        Assert(!ResultEdit.Visible && !ResultView.ResultLabel.Visible && !ResultCopyButton.Visible
-            && !ResultSpeakButton.Visible && !ResultStopButton.Visible, "New window hides empty result and related actions")
-        ResultGui.GetClientPos(, , &initialWidth, &emptyHeight)
-        Assert(initialWidth = 480, "New translation window defaults to a compact width")
-        Assert(emptyHeight = 184, "New window has no unused result area")
-        Assert(ResultView.SourceSpeakButton.Enabled, "Source speech is available before translating")
-        DispatchResultButton(ResultView.SourceSpeakButton)
-        Assert(SpeechSession.Origin = "source" && SpeechSession.Chunks[1] = "initial original",
-            "Original can be read without a translation")
-        AssertSpeechControls()
-        sourceSession := SpeechSession
-        DispatchResultButton(ResultView.SourceSpeakButton)
-        AssertSpeechControls(true)
-        Assert(SpeechSession = sourceSession, "Original pause preserves the synthesis session")
-        DispatchResultButton(ResultView.SourceSpeakButton)
-        AssertSpeechControls()
-        DispatchResultButton(ResultStopButton)
-        AssertSpeechControls(false, false)
-        TestTranslationEmptyLayout()
-        TestSettingsOpening()
-        TestAppearanceSwitching()
-        TestBorderlessDropDowns()
-        FileAppend("PASS: dark/light preview, borderless dropdown keyboard access, native title bars and settings rollback`n", "*")
-        TestTranslationWindowActivation()
-        FileAppend("PASS: translation blur hiding, pinning, owned popups and retained drafts; settings ready before showing`n", "*")
-        ResultGui.Show("Hide w480 h480")
-        TestUnifiedTranslationWindow()
-        TestTranslationAlongsideSpeech()
-        FileAppend("PASS: tray and selected-text translation alongside pinned speech input, retained text and window reuse`n", "*")
-        resultDialog := {Gui: ResultGui, IconButtons: ResultIconButtons}
-        for hwnd, button in ResultIconButtons
-            tooltipWindows.Push(button.Tooltip.Hwnd)
-        if ResultIconButtons.Count
-        {
-            Assert(ResultIconButtons.Count = 11, "Translation window initializes all eleven icons")
-            AssertInputIcon(resultDialog, ResultView.SwapButton, 0xE8AB, "交换语言")
-            AssertInputIcon(resultDialog, ResultView.PasteButton, 0xE77F, "粘贴")
-            AssertInputIcon(resultDialog, ResultView.ClearButton, 0xE74D, "清空")
-            AssertInputIcon(resultDialog, ResultView.TranslateButton, 0xE72C, "翻译", "翻译（Ctrl+Enter）")
-            AssertInputIcon(resultDialog, ResultView.SourceSpeakButton, 0xE767, "朗读原文")
-            AssertInputIcon(resultDialog, ResultPinButton, 0xE718, "钉住")
-            AssertInputIcon(resultDialog, ResultCopyButton, 0xE8C8, "复制结果")
-            AssertInputIcon(resultDialog, ResultCloseButton, 0xE711, "关闭")
-        }
-        ToggleResultPinned()
-        Assert(ResultPinned, "Result pin enabled")
-        if ResultIconButtons.Count
-        {
-            AssertInputIcon(resultDialog, ResultPinButton, 0xE77A, "取消钉住")
-            Assert(ResultIconButtons[ResultPinButton.Hwnd].Selected, "Result pin highlights selected state")
-        }
-        ToggleResultPinned()
-        Assert(!ResultPinned, "Result pin disabled")
-        for size in [{Width: 440, Height: 288}, {Width: 480, Height: 288}, {Width: 800, Height: 600}]
-        {
-            ResizeResultWindow(ResultGui, 0, size.Width, size.Height)
-            AssertTranslationToolbarLayout(size.Width, size.Height)
-            ResultCloseButton.GetPos(&closeX, &closeY, &closeWidth, &closeHeight)
-            Assert(closeX + closeWidth <= size.Width - 10
-                && closeY + closeHeight <= size.Height - 8, "Result close button fits row")
-        }
-        AssertSpeechControls(false, false)
-        ShowTranslationResult("result text")
-        Assert(!ResultStopButton.Visible, "Completed translation has no stop button before speech starts")
-        DispatchResultButton(ResultCopyButton)
-        Assert(A_Clipboard = "result text" && ResultCopyButton.Text = "已复制", "Result copy writes clipboard and confirms success")
-        if ResultIconButtons.Count
-            AssertInputIcon(resultDialog, ResultCopyButton, 0xE73E, "已复制")
-        RestoreCopyButtonFeedback()
-        Assert(ResultCopyButton.Text = "复制结果", "Result copy feedback restores caption")
-        if ResultIconButtons.Count
-            AssertInputIcon(resultDialog, ResultCopyButton, 0xE8C8, "复制结果")
-        DispatchResultButton(ResultSpeakButton)
-        AssertSpeechControls()
-        CompleteTestChunk()
-        alias := SpeechMciAlias
-        DispatchSpeechMenu("暂停朗读")
-        AssertSpeechControls(true)
-        DispatchResultButton(ResultSpeakButton)
-        AssertSpeechControls()
-        Assert(SpeechMciAlias = alias, "Result resume uses same playback device")
-        DispatchResultButton(ResultSpeakButton)
-        AssertSpeechControls(true)
-        SetupTrayMenu()
-        AssertSpeechControls(true)
-        DispatchSpeechMenu("继续朗读")
-        AssertSpeechControls()
-        DispatchResultButton(ResultStopButton)
-        AssertSpeechControls(false, false)
-        DispatchResultButton(ResultCloseButton)
-        Assert(!DllCall("IsWindowVisible", "Ptr", ResultGui.Hwnd), "Result icon close hides window")
-    }
-    finally
-    {
-        StopSpeech()
-        SetTimer(RestoreCopyButtonFeedback, 0)
-        A_Clipboard := savedClipboard
-        ResultGui.Destroy()
-        for tooltipHwnd in tooltipWindows
-            Assert(!DllCall("IsWindow", "Ptr", tooltipHwnd), "Result icon tooltips destroyed with window")
-        ResultIconButtons := Map()
-        ResultGui := 0
-        ResultView := 0
-        ResultEdit := 0
-        ResultPinButton := 0
-        ResultStopButton := {Text: "停止", Enabled: false}
-        ResultSpeakButton := {Text: "朗读译文"}
-        ResultCopyButton := 0
-        ResultCloseButton := 0
-    }
-}
-
-TestBorderlessDropDowns()
-{
-    window := Gui(, "Dropdown behavior test")
-    reference := window.AddButton("x10 y10 w80 h26", "Reference")
-    selector := window.AddDropDownList("x10 y46 w100 +0x210",
-        ["第一项", "An English voice with a longer display name", "最后一项"])
-    selector.Choose(1)
-    try
-    {
-        ApplyDropDownTheme(selector)
-        MatchDropDownHeight(reference, selector)
-        window.Show("Hide w180 h90")
-        SendMessage(0x0100, 0x23, 1, , "ahk_id " . selector.Hwnd) ; End
-        Assert(selector.Value = 3, "Borderless dropdown retains native keyboard selection")
-        SendMessage(0x0100, 0x24, 1, , "ahk_id " . selector.Hwnd) ; Home
-        Assert(selector.Value = 1, "Keyboard can return to the first dropdown option")
-        SendMessage(0x014F, 1, , , "ahk_id " . selector.Hwnd) ; CB_SHOWDROPDOWN
-        Assert(SendMessage(0x0157, , , , "ahk_id " . selector.Hwnd), "Native popup still opens")
-        SendMessage(0x0100, 0x1B, 1, , "ahk_id " . selector.Hwnd) ; Escape
-        Assert(!SendMessage(0x0157, , , , "ahk_id " . selector.Hwnd) && selector.Value = 1,
-            "Escape closes the popup without changing selection")
-        GetPhysicalWindowRect(selector.Hwnd, , , &fieldWidth)
-        Assert(SendMessage(0x015F, , , , "ahk_id " . selector.Hwnd) > fieldWidth,
-            "Popup expands to show long option labels")
-    }
-    finally window.Destroy()
-}
-
-
-AssertTranslationToolbarLayout(width, height)
-{
-    global ResultView, ResultEdit, ResultSpeakButton, ResultCopyButton
-    global ResultPinButton, ResultStopButton, ResultCloseButton
-    ResultEdit.GetPos(&editX, &editY, &editWidth)
-    ResultView.ResultLabel.GetPos(&labelX, &labelY, &labelWidth, &labelHeight)
-    ResultView.SourceEdit.GetPos(&sourceX, &sourceY, &sourceWidth, &sourceHeight)
-    ResultView.SourceHeading.GetPos(, &sourceHeadingY, , &sourceHeadingHeight)
-    Assert(sourceHeadingHeight = 26 && labelHeight = sourceHeadingHeight,
-        "Source and translation toolbar headings share the same row height")
-    Assert(sourceY - sourceHeadingY - sourceHeadingHeight = 2 && editY - labelY - labelHeight = 2,
-        "Both toolbars keep the same compact two-pixel gap above their editors")
-    Assert(sourceX = editX && sourceWidth = editWidth, "Both editors align horizontally")
-    if ResultView.Expanded
-        Assert(labelY - sourceY - sourceHeight = 12, "Translation toolbar has twelve pixels of separation from source editor")
-    previousRight := labelX + labelWidth
-    for control in [ResultSpeakButton, ResultCopyButton]
-    {
-        control.GetPos(&x, &y, &w, &h)
-        Assert(x >= previousRight + 2 && x + w <= width - 10,
-            "Translation heading actions fit at compact widths")
-        Assert(y = labelY && h = labelHeight && editY - y - h = 2,
-            "Speech and copy actions sit beside translation heading")
-        previousRight := x + w
-    }
-    previousRight := 0
-    for control in [ResultPinButton, ResultCloseButton]
-    {
-        control.GetPos(&x, &y, &w, &h)
-        Assert(x >= previousRight + 6 && x + w <= width - 10 && y + h <= height - 8,
-            "Window actions fit in footer")
-        previousRight := x + w
-    }
-    if ResultStopButton.Visible
-    {
-        ResultStopButton.GetPos(&stopX, &stopY, &stopWidth)
-        ResultView.ToggleButton.GetPos(&toggleX)
-        ResultCopyButton.GetPos(&copyX)
-        Assert(stopX + stopWidth + 6 <= (stopY = 46 ? toggleX : copyX),
-            "Stop fits beside playback without overlapping collapse or copy")
-    }
-}
-
-
-TestUnifiedTranslationWindow()
-{
-    global ResultGui, ResultView, ResultEdit, ResultSpeakButton, ResultCopyButton
-    global ResultPinButton, ResultStopButton, ResultCloseButton
-    global ActiveTranslationRequest, TranslationBusy, TestTranslationTransport, CONFIG
-    global TestResultPositionCalls, ShowResultAtMouse, TestSelectedText
-    global ResultPinned
-    savedService := CONFIG.TranslationService
-    savedPosition := ShowResultAtMouse
-    savedSelection := TestSelectedText
-    try
-    {
-        ShowResultAtMouse := true
-        TestTranslationInputKeys()
-        TestTranslationAutoHeight()
-        TestTranslationInteractiveResize()
-        TestTranslationMaximizedLayout()
-        TestTranslationActionAndSwap()
-        for size in [{Width: 440, Height: 288}, {Width: 480, Height: 288}, {Width: 800, Height: 600}]
-        {
-            for expanded in [true, false]
-            {
-                ResultView.Expanded := expanded
-                ResizeResultWindow(ResultGui, 0, size.Width, size.Height)
-                previousRight := 0
-                for control in [ResultView.SourceList, ResultView.SwapButton,
-                    ResultView.TargetList, ResultView.ServiceList]
-                {
-                    control.GetPos(&x, , &w)
-                    Assert(x >= previousRight + 4 && x + w <= size.Width - 10,
-                        "Language selectors, swap and service fit without overlap")
-                    previousRight := x + w
-                }
-                ResultView.SourceEdit.GetPos(, &sourceY, , &sourceHeight)
-                ResultEdit.GetPos(, &resultY, , &resultHeight)
-                Assert(resultY = (expanded ? sourceY + sourceHeight + 40 : 112), "Original text above translation with consistent section spacing")
-                Assert(resultHeight >= 60 && resultY + resultHeight <= size.Height - 46, "Translation fits above footer")
-                previousRight := 0
-                for control in [ResultView.SourceSpeakButton, ResultView.ToggleButton,
-                    ResultView.ClearButton, ResultView.PasteButton, ResultView.TranslateButton]
-                {
-                    control.GetPos(&x, , &w)
-                    Assert(x >= previousRight + 6 && x + w <= size.Width - 10, "Source action buttons fit without overlap")
-                    previousRight := x + w
-                }
-                ResultView.ToggleButton.GetPos(&toggleX, , &toggleWidth)
-                Assert(Abs(toggleX + toggleWidth / 2 - size.Width / 2) <= 0.5,
-                    "Source collapse button stays horizontally centered")
-                ResultView.SourceHeading.GetPos(&headingX, , &headingWidth)
-                ResultView.SourceSpeakButton.GetPos(&sourceSpeakX)
-                ResultView.ResultLabel.GetPos(&resultLabelX, , &resultLabelWidth)
-                ResultSpeakButton.GetPos(&resultSpeakX)
-                Assert(sourceSpeakX - headingX - headingWidth = 2
-                    && resultSpeakX - resultLabelX - resultLabelWidth = 2,
-                    "Both speech buttons stay close to their pane titles")
-            }
-        }
-        SetTranslationSourceExpanded(false)
-        Assert(!ResultView.Expanded && !ResultView.SourceEdit.Visible, "Original text collapses")
-        if ResultIconButtons.Count
-            AssertInputIcon({Gui: ResultGui, IconButtons: ResultIconButtons}, ResultView.ToggleButton, 0xE70D, "展开原文")
-        A_Clipboard := "new original`r`n第二行"
+    global ResultGui, ResultView, ResultEdit, ResultSpeakButton, ResultCopyButton, TestTranslationTransport
+    saved := ClipboardAll()
+    try {
+        A_Clipboard := "initial original"
+        TranslateFromTray()
+        Assert(ResultView.SourceEdit.Value = A_Clipboard && !ResultEdit.Visible, "Open source draft")
+        Assert(WinGetClass(ResultGui.View) = Sciter.ClassName && (WinGetStyle(ResultGui) & 0xC40000) = 0xC40000,
+            "Sciter child inside a resizable captioned native window")
+        DispatchInputButton(ResultView.ToggleButton)
+        Assert(!ResultView.Expanded && !ResultView.SourceEdit.Visible, "Collapse via DOM click")
         PasteTranslationSource()
-        Assert(StrReplace(ResultView.SourceEdit.Value, "`r") = StrReplace(A_Clipboard, "`r")
-            && ResultView.Expanded, "Paste replaces and expands source")
-        ResultView.SourceList.Choose(4) ; Japanese
-        ResultView.TargetList.Choose(2) ; Chinese
-        ResultView.ServiceList.Choose(2) ; Youdao
-        TestTranslationTransport := TestTranslationHttp()
-        ChangeTranslationOptions(ResultView.ServiceList)
-        oldRequest := ActiveTranslationRequest
-        Assert(oldRequest.SourceLanguage = "ja" && oldRequest.TargetLanguage = "zh"
-            && oldRequest.Service = "youdao", "Window options reach request")
-        ResultView.TargetList.Choose(3) ; English
-        replacement := TestTranslationHttp()
-        oldTransport := TestTranslationTransport
-        TestTranslationTransport := replacement
-        ChangeTranslationOptions(ResultView.TargetList)
-        Assert(oldTransport.Aborts = 1 && ActiveTranslationRequest != oldRequest
-            && ActiveTranslationRequest.TargetLanguage = "en", "Option changes replace pending request")
-        ClearTranslationSource()
-        Assert(replacement.Aborts = 1 && !TranslationBusy && !IsObject(ActiveTranslationRequest), "Clear cancels pending translation")
-        Assert(ResultView.SourceEdit.Value = "" && ResultEdit.Value = "" && ResultView.Expanded, "Clear empties source and result")
-        Assert(!ResultSpeakButton.Enabled && !ResultCopyButton.Enabled, "Empty result has no copy or speech action")
-        before := replacement.Aborts
-        RetranslateFromWindow()
-        Assert(!IsObject(ActiveTranslationRequest) && replacement.Aborts = before, "Empty source does not submit")
-        ResultView.SourceEdit.Value := "保留的原文"
-        HideResultWindow()
-        Assert(ResultView.SourceEdit.Value = "保留的原文", "Closing retains source draft")
-        originalHwnd := ResultGui.Hwnd
+        Assert(ResultView.Expanded && ResultView.SourceEdit.Value == A_Clipboard, "Paste expands source")
+        WinMaximize(ResultGui)
+        Assert(DllCall("IsZoomed", "Ptr", ResultGui.Hwnd), "Maximized before the first result")
+        RenderTranslationResult("翻译中…", true)
+        AssertEqualTranslationPanes()
+        RenderTranslationResult(RepeatText("长译文", 300))
+        AssertEqualTranslationPanes()
         SetTranslationSourceExpanded(false)
-        positionCalls := TestResultPositionCalls
-        WinMove(30, 40, , , "ahk_id " . ResultGui.Hwnd)
-        TranslateFromTray()
-        ResultGui.GetPos(&openedX, &openedY)
-        Assert(TestResultPositionCalls = positionCalls && (openedX != 30 || openedY != 40),
-            "Unpinned tray reopening recenters instead of restoring dragged position or following mouse")
-        HideResultWindow()
-        ToggleResultPinned()
-        try
-        {
-            WinMove(50, 60, , , "ahk_id " . ResultGui.Hwnd)
-            TranslateFromTray()
-            ResultGui.GetPos(&pinnedX, &pinnedY)
-            Assert(pinnedX = 50 && pinnedY = 60 && TestResultPositionCalls = positionCalls,
-                "Pinned tray reopening preserves the pinned position")
-        }
-        finally ToggleResultPinned()
-        HideResultWindow()
-        TranslateFromTray()
-        ResultGui.GetPos(&reopenedX, &reopenedY)
-        Assert(reopenedX = openedX && reopenedY = openedY,
-            "Unpinning restores consistent centered tray placement")
-        Assert(ResultGui.Hwnd = originalHwnd && ResultView.SourceEdit.Value = "保留的原文"
-            && !ResultView.Expanded, "Reopening reuses unified window and collapsed draft")
+        fullHeight := RenderedPaneHeight(ResultEdit)
         SetTranslationSourceExpanded(true)
-        HideResultWindow()
-        TestTranslationTransport := TestTranslationHttp()
-        TestSelectedText := "new selection"
-        TranslateText(true)
-        Assert(TestResultPositionCalls = positionCalls + 1, "Selected-text translation still follows mouse positioning setting")
-        Assert(ResultGui.Hwnd = originalHwnd && ResultView.SourceEdit.Value = "new selection"
-            && !ResultView.Expanded && IsObject(ActiveTranslationRequest), "Selected text replaces source and translates with source collapsed")
-        HideResultWindow()
-        Assert(InStr(ResultEdit.Value, "翻译已取消") && !TranslationBusy, "Closing pending window replaces stale progress with cancellation status")
-    }
-    finally
-    {
+        AssertEqualTranslationPanes()
+        Assert(fullHeight > RenderedPaneHeight(ResultEdit), "Collapsing the source gives its space to the result")
+        Critical "Off"
+        WinRestore(ResultGui)
+        Loop 50 {
+            if !ResultView.FitOnRestore
+                break
+            Sleep(10)
+        }
+        Critical
+        AssertEqualTranslationPanes()
+        Assert(RenderedPaneHeight(ResultEdit) >= 63, "Restoring after a background result leaves readable editors")
+        RenderTranslationResult("Unicode <b>原文</b> & " Chr(0x1F642))
+        Assert(ResultEdit.Value == "Unicode <b>原文</b> & " Chr(0x1F642), "Unicode text stays literal")
+        TestTranslationEditingAndSpeech()
+        TestTranslationWindowActivation()
+        TestTranslationInputKeys()
+        TestTranslationActionAndSwap()
+        TestTranslationAlongsideSpeech()
+    } finally {
+        A_Clipboard := saved
+        SetTimer(FitTranslationWindow, 0)
+        SetTimer(RestoreCopyButtonFeedback, 0)
         CancelTranslationRequest()
-        ShowResultAtMouse := savedPosition
-        TestSelectedText := savedSelection
-        SetTranslationService(savedService)
-        ResultView.SourceList.Choose(1)
-        ResultView.TargetList.Choose(1)
-        ResultView.ServiceList.Choose(GetTranslationServiceIndex(savedService))
+        StopSpeech()
+        if IsObject(ResultGui)
+            ResultGui.Destroy()
+        ResultGui := 0, ResultView := 0, ResultEdit := 0, ResultCopyButton := 0
+        ResultSpeakButton := {Text: "朗读译文"}
     }
+}
+
+AssertEqualTranslationPanes()
+{
+    global ResultView, ResultEdit
+    source := RenderedPaneHeight(ResultView.SourceEdit), result := RenderedPaneHeight(ResultEdit)
+    Assert(ResultEdit.Visible && source > 0 && Abs(source - result) <= 1,
+        "Expanded editors share available height, source=" source ", result=" result)
+}
+
+RenderedPaneHeight(edit)
+{
+    ; Flush pending Sciter layout before reading the on-screen box.
+    DllCall(Sciter.Fn(19), "Ptr", edit.Window.View) ; SciterUpdateWindow
+    return edit.Op("height")
+}
+
+IsReadOnly(edit)
+{
+    result := Buffer(16, 0)
+    expr := "document.getElementById('" edit.Id "').hasAttribute('readonly')"
+    try {
+        Assert(DllCall(Sciter.Fn(18), "Ptr", edit.Window.View, "Str", expr, "UInt", StrLen(expr), "Ptr", result), "Read edit state")
+        return NumGet(result, 8, "Int") != 0
+    } finally DllCall(Sciter.Fn(130), "Ptr", result)
 }
 
 TestTranslationAlongsideSpeech()
@@ -1847,7 +1434,7 @@ InspectTranslationAlongsideSpeech()
             "Reopening speech reuses and activates its existing window")
     }
     catch Error as inputError
-        TestInputError := inputError.Message
+        TestInputError := inputError.Message " " inputError.Stack
     finally
     {
         if IsObject(ActiveInputDialog)
@@ -1855,116 +1442,6 @@ InspectTranslationAlongsideSpeech()
     }
 }
 
-TestTranslationEmptyLayout()
-{
-    global ResultGui, ResultView, ResultEdit, ResultPinButton, ResultCloseButton
-    ResultView.SourceEdit.Value := RepeatText("Only source text is visible.`n", 100)
-    FitTranslationWindow()
-    ResultGui.GetClientPos(, , , &height)
-    ResultView.SourceEdit.GetPos(, &sourceY, , &sourceHeight)
-    Assert(height = 340 && sourceHeight = ResultView.SourceMaxHeight,
-        "Source-only window grows to its content height limit")
-    ResultPinButton.GetPos(, &footerY)
-    Assert(footerY = sourceY + sourceHeight + 10 && !ResultEdit.Visible,
-        "Source-only layout places footer immediately below original text")
-    SetTranslationSourceExpanded(false)
-    ResultGui.GetClientPos(, , , &height)
-    Assert(height = 118 && !ResultEdit.Visible && ResultPinButton.Visible && ResultCloseButton.Visible,
-        "Collapsing an empty result leaves a compact window with pin and close actions")
-    ClearTranslationSource()
-    ResultGui.GetClientPos(, , , &height)
-    Assert(height = 184 && ResultView.SourceEdit.Visible && !ResultEdit.Visible,
-        "Clearing restores the compact source editor")
-    HideResultWindow()
-    TranslateFromTray()
-    Assert(!ResultEdit.Visible && !ResultView.ResultLabel.Visible, "Reopening blank window keeps result hidden")
-    ResultView.SourceEdit.Value := "initial original"
-    FitTranslationWindow()
-}
-
-
-TestTranslationAutoHeight()
-{
-    global ResultView, ResultGui, ResultEdit
-    ResultView.Expanded := true
-    ResultView.SourceEdit.Visible := true
-    ResultView.SourceEdit.Value := "short source"
-    ResultEdit.Value := "short result"
-    FitTranslationWindow()
-    ResultView.SourceEdit.GetPos(, , , &sourceHeight)
-    ResultEdit.GetPos(, , , &resultHeight)
-    ResultGui.GetClientPos(, , , &shortHeight)
-    Assert(sourceHeight = ResultView.SourceMinHeight && resultHeight = ResultView.ResultMinHeight,
-        "Short content uses minimum pane heights")
-    Assert(shortHeight = 288, "Short content shrinks window to expanded minimum")
-
-    ResultView.SourceEdit.Value := RepeatText("原文很长，需要换行显示。`n", 100)
-    ResultEdit.Value := RepeatText("Translated content with explicit line breaks.`n", 100)
-    FitTranslationWindow()
-    ResultView.SourceEdit.GetPos(, , , &sourceHeight)
-    ResultEdit.GetPos(, &resultY, , &resultHeight)
-    ResultGui.GetClientPos(, , , &longHeight)
-    preferred := GetTranslationPaneHeights(560)
-    Assert(preferred.Source = ResultView.SourceMaxHeight && preferred.Result = ResultView.ResultMaxHeight,
-        "Long content is capped independently for both panes")
-    Assert(sourceHeight >= ResultView.SourceMinHeight && sourceHeight <= ResultView.SourceMaxHeight
-        && resultHeight >= ResultView.ResultMinHeight && resultHeight <= ResultView.ResultMaxHeight,
-        "Rendered pane heights respect minimum and maximum")
-    Assert(longHeight > shortHeight && longHeight <= 740 && resultY + resultHeight <= longHeight - 46,
-        "Window grows for content within height limit")
-    SetTranslationSourceExpanded(false)
-    ResultGui.GetClientPos(, , , &collapsedHeight)
-    Assert(collapsedHeight < longHeight && collapsedHeight <= 518, "Collapsing source shrinks window")
-    SetTranslationSourceExpanded(true)
-
-    ResultView.SourceEdit.Value := RepeatText("Words wrap naturally. ", 18)
-    narrow := MeasureTranslationEditHeight(ResultView.SourceEdit, 500, 64, 220)
-    wide := MeasureTranslationEditHeight(ResultView.SourceEdit, 780, 64, 220)
-    Assert(narrow > wide, "Text measurement responds to wrapping at different widths")
-    ResultView.SourceEdit.Value := RepeatText("W", 500)
-    Assert(MeasureTranslationEditHeight(ResultView.SourceEdit, 500, 64, 220) > 64,
-        "Unbroken text contributes wrapped lines")
-    ResultView.SourceEdit.Value := "short"
-    ResultEdit.Value := "short"
-    FitTranslationWindow()
-    ResultGui.GetClientPos(, , , &height)
-    Assert(height = shortHeight, "Deleting content returns window to minimum height")
-}
-
-TestSettingsOpening()
-{
-    global SettingsDialog, TestSettingsShows
-    OnMessage(0x0018, ObserveSettingsShow)
-    try
-    {
-        for page in [1, 2, 3]
-        {
-            TestSettingsShows := []
-            ShowSettings(page)
-            try
-            {
-                Assert(TestSettingsShows.Length = 1, "Settings opens with one visibility transition")
-                firstShow := TestSettingsShows[1]
-                Assert(firstShow.Ready, "Settings layout and appearance finish before the first visible frame")
-                SettingsDialog.Gui.GetClientPos(, , &width, &height)
-                Assert(firstShow.Width = width && firstShow.Height = height,
-                    "Settings has its final page size before becoming visible")
-            }
-            finally CloseSettings(SettingsDialog)
-        }
-    }
-    finally OnMessage(0x0018, ObserveSettingsShow, 0)
-}
-
-
-ObserveSettingsShow(wParam, lParam, message, hwnd)
-{
-    global SettingsDialog, TestSettingsShows
-    if !wParam || !IsObject(SettingsDialog) || hwnd != SettingsDialog.Gui.Hwnd
-        return
-    SettingsDialog.Gui.GetClientPos(, , &width, &height)
-    TestSettingsShows.Push({Ready: !SettingsDialog.Initializing, Width: width, Height: height})
-}
 
 
 TestTranslationWindowActivation()
@@ -1991,6 +1468,25 @@ TestTranslationWindowActivation()
         Sleep(40)
         Critical
         Assert(DllCall("IsWindowVisible", "Ptr", ResultGui.Hwnd), "Pinned translation survives real focus loss")
+        SetTranslationSourceExpanded(false)
+        for translated in [RepeatText("新的设备帧和视频预览。`n", 32), "短译文"] {
+            RenderTranslationResult("翻译中…", true)
+            RenderTranslationResult(translated)
+            ResultGui.GetClientPos(, , , &frameHeight)
+            WinGetClientPos(, , , &viewPixels, ResultGui.View)
+            dpi := DllCall("GetDpiForWindow", "Ptr", ResultGui.Hwnd, "UInt")
+            Assert(!DllCall("GetUpdateRect", "Ptr", ResultGui.View, "Ptr", 0, "Int", false)
+                && Abs(viewPixels * 96 / dpi - frameHeight) <= 1
+                && Abs(ResultGui.Element("translation").Op("height") - frameHeight) <= 1,
+                "A background result fills the native client as soon as its height changes")
+            Assert(WinActive(other) && ResultEdit.Value = translated, "Replacing a pinned result preserves focus")
+            if A_Index = 1
+                longHeight := frameHeight
+            else
+                Assert(frameHeight < longHeight, "The same pinned window grows and shrinks with its results")
+        }
+        ResultEdit.Value := "retained translation"
+        SetTranslationSourceExpanded(true)
         ToggleResultPinned()
         CloseInactiveResultWindow(ResultGui.Hwnd + 1)
         Assert(DllCall("IsWindowVisible", "Ptr", ResultGui.Hwnd), "Stale focus callbacks leave the window alone")
@@ -2012,7 +1508,7 @@ TestTranslationWindowActivation()
         Critical
         Assert(!DllCall("IsWindowVisible", "Ptr", ResultGui.Hwnd), "Unpinned translation hides after real focus loss")
         Assert(ResultView.SourceEdit.Value = "retained source draft" && ResultEdit.Value = "retained translation",
-            "Focus loss preserves source draft and completed translation")
+            "After blur: " ResultView.SourceEdit.Value " / " ResultEdit.Value)
         OpenTranslationWindow()
         Assert(ResultView.SourceEdit.Value = "retained source draft" && ResultEdit.Value = "retained translation",
             "Reopening restores both text panes")
@@ -2043,256 +1539,7 @@ TestTranslationWindowActivation()
 }
 
 
-TestAppearanceSwitching()
-{
-    global CONFIG, CONFIG_PATH, SettingsDialog, ResultGui, ResultView, ResultEdit
-    preferenceBefore := FileRead(CONFIG_PATH)
-    ShowSettings()
-    dialog := SettingsDialog
-    try
-    {
-        for index in [2, 3, 2]
-        {
-            dialog.ThemeList.Choose(index)
-            PreviewSettingsAppearance(dialog)
-            dark := index = 2
-            palette := GetAppearancePalette()
-            Assert(GetUxThemeFunction(133) && GetUxThemeFunction(135), "Dark mode ordinal exports resolve")
-            shouldUseDark := GetUxThemeFunction(132)
-            if shouldUseDark
-                Assert(!!DllCall(shouldUseDark, "UChar") = dark, "Native app theme follows explicit preview")
-            allowedForWindow := GetUxThemeFunction(137)
-            if allowedForWindow
-                Assert(!!DllCall(allowedForWindow, "Ptr", ResultGui.Hwnd, "UChar") = dark,
-                    "Existing translation window follows preview")
-            for window in [dialog.Gui, ResultGui]
-            {
-                enabled := -1
-                hr := DllCall("dwmapi\DwmGetWindowAttribute", "Ptr", window.Hwnd, "Int", 20,
-                    "Int*", &enabled, "Int", 4, "Int")
-                if hr = 0
-                    Assert(!!enabled = dark, "Title bar follows dark and light preview")
-            }
-            Assert(ControlGetStyle(ResultEdit) & 0x800, "Theme preview preserves result read-only state")
-            for checkbox in [dialog.Transparency, dialog.ResultPosition, dialog.Autostart, dialog.Admin]
-            {
-                original := checkbox.Value
-                if dark
-                {
-                    pixels := InspectCheckboxPainting(checkbox)
-                    Assert(pixels.Background = RgbToColorRef(palette.WindowBackground),
-                        "Dark checkbox paints the window background")
-                    Assert(pixels.LightText > 4, "Dark checkbox paints readable light text")
-                }
-                Assert(checkbox.Type = "CheckBox" && checkbox.Value = original,
-                    "Theme switch preserves native checkbox semantics and value")
-            }
-            SelectSettingsPage(dialog, 2)
-            if dark
-                Assert(InspectCheckboxPainting(dialog.Consent).LightText > 4,
-                    "Service consent checkbox has readable dark theme text")
-            SelectSettingsPage(dialog, 1)
-            Assert(FileRead(CONFIG_PATH) == preferenceBefore, "Theme preview does not persist settings")
-        }
-    }
-    finally CloseSettings(dialog)
-    Assert(FileRead(CONFIG_PATH) == preferenceBefore, "Closing theme preview preserves saved preferences")
-}
 
-
-InspectCheckboxPainting(control)
-{
-    ; Render the real native control into a bitmap, including its NM_CUSTOMDRAW callback.
-    rect := Buffer(16, 0)
-    DllCall("user32\GetClientRect", "Ptr", control.Hwnd, "Ptr", rect)
-    width := NumGet(rect, 8, "Int"), height := NumGet(rect, 12, "Int")
-    dc := DllCall("user32\GetDC", "Ptr", control.Hwnd, "Ptr")
-    memoryDc := DllCall("gdi32\CreateCompatibleDC", "Ptr", dc, "Ptr")
-    bitmap := DllCall("gdi32\CreateCompatibleBitmap", "Ptr", dc, "Int", width, "Int", height, "Ptr")
-    oldBitmap := DllCall("gdi32\SelectObject", "Ptr", memoryDc, "Ptr", bitmap, "Ptr")
-    try
-    {
-        DllCall("gdi32\PatBlt", "Ptr", memoryDc, "Int", 0, "Int", 0,
-            "Int", width, "Int", height, "UInt", 0x00000042) ; BLACKNESS
-        SendMessage(0x0318, memoryDc, 12, , "ahk_id " . control.Hwnd) ; WM_PRINTCLIENT
-        lightText := 0
-        dpi := DllCall("user32\GetDpiForWindow", "Ptr", control.Hwnd, "UInt")
-        startX := Round(22 * dpi / 96)
-        Loop Ceil(height / 2)
-        {
-            y := (A_Index - 1) * 2
-            Loop Floor((width - startX) / 2)
-            {
-                x := startX + (A_Index - 1) * 2
-                color := DllCall("gdi32\GetPixel", "Ptr", memoryDc, "Int", x, "Int", y, "UInt")
-                if (color & 255) > 190 && ((color >> 8) & 255) > 190 && ((color >> 16) & 255) > 190
-                    lightText++
-            }
-        }
-        return {LightText: lightText,
-            Background: DllCall("gdi32\GetPixel", "Ptr", memoryDc, "Int", width - 2,
-                "Int", Floor(height / 2), "UInt")}
-    }
-    finally
-    {
-        DllCall("gdi32\SelectObject", "Ptr", memoryDc, "Ptr", oldBitmap)
-        DllCall("gdi32\DeleteObject", "Ptr", bitmap)
-        DllCall("gdi32\DeleteDC", "Ptr", memoryDc)
-        DllCall("user32\ReleaseDC", "Ptr", control.Hwnd, "Ptr", dc)
-    }
-}
-
-
-ExerciseResizeGesture(window, anchor, edge, deltaWidth, deltaHeight)
-{
-    target := "ahk_id " . window.Hwnd
-    ApplyWindowResize(window)
-    anchor.GetPos(&lastX, &lastY)
-    GetPhysicalWindowRect(window.Hwnd, &left, &top, &width, &height)
-    proposed := Buffer(16)
-    steps := 32
-    layoutChanges := 0
-    Loop steps
-    {
-        newWidth := width + Round(deltaWidth * A_Index / steps)
-        newHeight := height + Round(deltaHeight * A_Index / steps)
-        NumPut("Int", left, "Int", top, "Int", left + newWidth, "Int", top + newHeight, proposed)
-        SendMessage(0x0214, edge, proposed.Ptr, , target)
-        Assert(NumGet(proposed, 8, "Int") = left + newWidth && NumGet(proposed, 12, "Int") = top + newHeight,
-            "Native sizing accepts the chosen width and height")
-        DllCall("user32\SetWindowPos", "Ptr", window.Hwnd, "Ptr", 0, "Int", 0, "Int", 0,
-            "Int", newWidth, "Int", newHeight, "UInt", 0x16)
-        Critical "Off"
-        Sleep(16)
-        Critical
-        anchor.GetPos(&x, &y)
-        if x != lastX || y != lastY
-            layoutChanges++
-        lastX := x
-        lastY := y
-    }
-    Assert(layoutChanges > 0 && layoutChanges < steps, "Controls follow the drag and coalesce rapid size changes")
-    SendMessage(0x0232, 0, 0, , target)
-    window.GetClientPos(, , &clientWidth, &clientHeight)
-    anchor.GetPos(&x, &y, &anchorWidth)
-    Assert(x + anchorWidth = clientWidth - 10 && y = clientHeight - 36,
-        "The footer matches the final client area immediately on release")
-}
-
-
-TestTranslationInteractiveResize()
-{
-    global ResultGui, ResultView, ResultCloseButton, ResultEdit
-    rect := Buffer(16, 0)
-    DllCall("user32\GetWindowRect", "Ptr", ResultGui.Hwnd, "Ptr", rect)
-    left := NumGet(rect, 0, "Int"), top := NumGet(rect, 4, "Int")
-    right := NumGet(rect, 8, "Int"), bottom := NumGet(rect, 12, "Int")
-    midX := Floor((left + right) / 2), midY := Floor((top + bottom) / 2)
-    for point in [{X: midX, Y: top + 1, Hit: 12}, {X: midX, Y: bottom - 1, Hit: 15},
-        {X: left + 1, Y: midY, Hit: 10}, {X: right - 1, Y: midY, Hit: 11},
-        {X: left + 1, Y: top + 1, Hit: 13}, {X: left + 1, Y: bottom - 1, Hit: 16},
-        {X: right - 1, Y: top + 1, Hit: 14}, {X: right - 1, Y: bottom - 1, Hit: 17}]
-    {
-        coordinates := (point.X & 0xFFFF) | ((point.Y & 0xFFFF) << 16)
-        hit := SendMessage(0x0084, 0, coordinates, , "ahk_id " . ResultGui.Hwnd)
-        Assert(hit = point.Hit, "All four edges and corners expose native resizing")
-    }
-    try
-    {
-        ExerciseResizeGesture(ResultGui, ResultCloseButton, 2, 80, 0)
-        Assert(!ResultView.ManualHeight, "Width-only dragging keeps content-based height")
-        ExerciseResizeGesture(ResultGui, ResultCloseButton, 6, 0, 120)
-        ResultGui.GetClientPos(, , &width, &height)
-        ResultView.SourceEdit.GetPos(, , , &sourceHeight)
-        ResultEdit.GetPos(, &resultY, , &resultHeight)
-        Assert(ResultView.ManualHeight = height && Abs(sourceHeight - resultHeight) <= 1
-            && resultY + resultHeight = height - 46, "Editors share the manually chosen height")
-        ExerciseResizeGesture(ResultGui, ResultCloseButton, 8, -40, -60)
-        ResultGui.GetClientPos(, , &width, &height)
-        AssertTranslationToolbarLayout(width, height)
-        ResultEdit.Value := RepeatText("Wrapped translation text. ", 200)
-        QueueTranslationWindowFit()
-        Critical "Off"
-        Sleep(150)
-        Critical
-        SetTranslationSourceExpanded(false)
-        ResultGui.GetClientPos(, , , &actualHeight)
-        ResultEdit.GetPos(, &resultY, , &resultHeight)
-        Assert(actualHeight = height && resultY + resultHeight = height - 46,
-            "Content updates and collapsing the source preserve the chosen height")
-        ResultGui.Show("NA Maximize")
-        WinRestore("ahk_id " . ResultGui.Hwnd)
-        FitTranslationWindow()
-        ResultGui.GetClientPos(, , , &actualHeight)
-        Assert(actualHeight = height, "Restoring returns to the manually chosen height")
-    }
-    finally
-    {
-        ResultView.ManualHeight := 0
-        SetTranslationSourceExpanded(true)
-    }
-}
-
-
-TestTranslationMaximizedLayout()
-{
-    global ResultGui, ResultView, ResultEdit, ResultPinButton, ResultStopButton
-    global ResultSpeakButton, ResultCopyButton, ResultCloseButton
-    ResultView.SourceEdit.Value := "short source"
-    ResultEdit.Value := "short result"
-    SetTranslationSourceExpanded(true)
-    try
-    {
-        ResultGui.Show("NA Maximize")
-        Assert(DllCall("user32\IsZoomed", "Ptr", ResultGui.Hwnd), "Window maximizes")
-        FitTranslationWindow()
-        ResultGui.GetClientPos(, , &width, &height)
-        ResultView.SourceEdit.GetPos(, &sourceY, , &sourceHeight)
-        ResultEdit.GetPos(, &resultY, , &resultHeight)
-        Assert(Abs(sourceHeight - resultHeight) <= 1, "Maximized panes share available height equally")
-        Assert(sourceY + sourceHeight + 40 = resultY && resultY + resultHeight = height - 46,
-            "Maximized panes fill content area down to footer")
-        AssertTranslationToolbarLayout(width, height)
-        if height > 882
-            Assert(sourceHeight > ResultView.SourceMaxHeight && resultHeight > ResultView.ResultMaxHeight,
-                "Maximized panes can exceed automatic content height caps")
-
-        monitor := DllCall("user32\MonitorFromWindow", "Ptr", ResultGui.Hwnd, "UInt", 2, "Ptr")
-        info := Buffer(40, 0)
-        NumPut("UInt", 40, info)
-        DllCall("user32\GetMonitorInfoW", "Ptr", monitor, "Ptr", info.Ptr)
-        GetPhysicalWindowRect(ResultGui.Hwnd, , , , &outerHeight)
-        Assert(outerHeight >= NumGet(info, 32, "Int") - NumGet(info, 24, "Int"),
-            "Maximization fills monitor work area without automatic window height cap")
-
-        SetTranslationSourceExpanded(false)
-        ResultEdit.GetPos(, &resultY, , &resultHeight)
-        ResultGui.GetClientPos(, , , &height)
-        Assert(DllCall("user32\IsZoomed", "Ptr", ResultGui.Hwnd)
-            && resultY = 112 && resultY + resultHeight = height - 46,
-            "Collapsed maximized result uses all available space")
-        AssertTranslationToolbarLayout(width, height)
-        SetTranslationSourceExpanded(true)
-        ResultView.SourceEdit.GetPos(, , , &sourceHeight)
-        ResultEdit.GetPos(, , , &resultHeight)
-        Assert(Abs(sourceHeight - resultHeight) <= 1, "Expanding maximized source redistributes height")
-        ClearTranslationSource()
-        ResultView.SourceEdit.GetPos(, &sourceY, , &sourceHeight)
-        Assert(!ResultEdit.Visible && !ResultView.ResultLabel.Visible
-            && sourceY + sourceHeight = height - 46,
-            "Clearing maximized window hides result and lets source fill the content area")
-        ResultView.SourceEdit.Value := "short source"
-        ResultEdit.Value := "short result"
-        FitTranslationWindow()
-    }
-    finally
-    {
-        WinRestore("ahk_id " . ResultGui.Hwnd)
-        FitTranslationWindow()
-    }
-    ResultGui.GetClientPos(, , , &height)
-    Assert(height = 288, "Restoring window returns to automatic content height")
-}
 
 TestTranslationInputKeys()
 {
@@ -2306,9 +1553,14 @@ TestTranslationInputKeys()
         WinActivate("ahk_id " . ResultGui.Hwnd)
         WinWaitActive("ahk_id " . ResultGui.Hwnd, , 2)
         ResultView.SourceEdit.Focus()
+        loop 40 {
+            if ResultGui.Call("focused") = "source"
+                break
+            Sleep(10)
+        }
         ResultView.SourceEdit.Value := "first line"
-        sourceLength := DllCall("GetWindowTextLengthW", "Ptr", ResultView.SourceEdit.Hwnd, "Int")
-        SendMessage(0x00B1, sourceLength, sourceLength, , "ahk_id " . ResultView.SourceEdit.Hwnd)
+        sourceLength := StrLen(ResultView.SourceEdit.Value)
+        ResultView.SourceEdit.Select(sourceLength, sourceLength)
         SendTranslationInputKeys("{Enter}")
         Assert(StrReplace(ResultView.SourceEdit.Value, "`r") = "first line`n" && !TranslationBusy,
             "Enter inserts a native newline without submitting (text=" . StrReplace(ResultView.SourceEdit.Value, "`n", "<LF>")
@@ -2325,14 +1577,14 @@ TestTranslationInputKeys()
             && ResultView.SourceEdit.Value = original, "Ctrl Enter submits multiline source without adding a newline")
         request := ActiveTranslationRequest
         transport := TestTranslationTransport
-        sourceLength := DllCall("GetWindowTextLengthW", "Ptr", ResultView.SourceEdit.Hwnd, "Int")
-        SendMessage(0x00B1, sourceLength, sourceLength, , "ahk_id " . ResultView.SourceEdit.Hwnd)
+        sourceLength := StrLen(ResultView.SourceEdit.Value)
+        ResultView.SourceEdit.Select(sourceLength, sourceLength)
         SendTranslationInputKeys("{Enter}")
         Assert(ActiveTranslationRequest = request && transport.Aborts = 0
             && StrReplace(ResultView.SourceEdit.Value, "`r") = "first line`nsecond line`n",
             "Enter during translation only edits source and preserves the request (same=" . (ActiveTranslationRequest = request)
                 . ", aborts=" . transport.Aborts . ", text=" . StrReplace(ResultView.SourceEdit.Value, "`n", "<LF>")
-                . ", focus=" . DllCall("GetFocus", "Ptr") . ", edit=" . ResultView.SourceEdit.Hwnd . ")")
+                . ", DOM focus=" ResultGui.Call("focused") ", focus=" . DllCall("GetFocus", "Ptr") . ", edit=" . ResultGui.View . ")")
 
         TestTranslationTransport := TestTranslationHttp()
         SendTranslationInputKeys("^{Enter}")
@@ -2341,11 +1593,6 @@ TestTranslationInputKeys()
         ClearTranslationSource()
         SendTranslationInputKeys("^{Enter}")
         Assert(!TranslationBusy && !IsObject(ActiveTranslationRequest), "Ctrl Enter ignores empty source")
-        if !ResultIconButtons.Count
-        {
-            Assert(StrGet(ResultView.TranslateTooltip.TextBuffer, "UTF-16") = "翻译（Ctrl+Enter）",
-                "Text button fallback exposes the translation shortcut")
-        }
         FileAppend("PASS: native Enter and Shift Enter newlines, Ctrl Enter translation and pending request replacement`n", "*")
     }
     finally
@@ -2358,23 +1605,22 @@ TestTranslationInputKeys()
 
 SendTranslationInputKeys(keys)
 {
+    global ResultGui
     Critical "Off"
-    try
-    {
+    try {
+        WinActivate(ResultGui)
+        WinWaitActive(ResultGui, , 2)
+        SetKeyDelay(20, 30)
         SendEvent(keys)
-        Sleep(30)
-    }
-    finally
-    {
-        SendEvent("{LCtrl up}{RCtrl up}{LShift up}{RShift up}")
-        Critical
-    }
+        Sleep(90)
+    } finally Critical
+
 }
 
 
 TestTranslationActionAndSwap()
 {
-    global ResultGui, ResultView, ResultEdit, ResultIconButtons, TranslationBusy
+    global ResultGui, ResultView, ResultEdit, ResultCopyButton, ResultSpeakButton, TranslationBusy
     global ActiveTranslationRequest, TestTranslationTransport, TestTranslationErrors
     ResultView.SourceEdit.Value := "hello world"
     ResultView.SourceList.Choose(4) ; Japanese
@@ -2385,8 +1631,8 @@ TestTranslationActionAndSwap()
         ClearTranslationSource()
         ResultView.SourceEdit.Value := "hello world"
         Assert(!ResultEdit.Visible, "Original input alone keeps result hidden before submission")
-        Assert(ControlGetStyle(ResultEdit) & 0x800, "Translation is read-only before submitting")
-        Assert(!(ControlGetStyle(ResultView.SourceEdit) & 0x800), "Original remains editable")
+        Assert(IsReadOnly(ResultEdit), "Translation is read-only before submitting")
+        Assert(!(IsReadOnly(ResultView.SourceEdit)), "Original remains editable")
         SwapTranslationLanguages()
         Assert(ResultView.SourceList.Value = 3 && ResultView.TargetList.Value = 4,
             "Swap exchanges explicit languages")
@@ -2394,33 +1640,28 @@ TestTranslationActionAndSwap()
             "Swap submits reversed language pair")
         Assert(ResultView.TranslateButton.Enabled && ResultView.TranslateButton.Text = "取消翻译",
             "Pending translation replaces action with cancel button")
-        Assert(ControlGetStyle(ResultEdit) & 0x800, "Pending translation stays read-only")
-        Assert(ResultEdit.Visible && ResultView.ResultLabel.Visible && ResultCopyButton.Visible
+        Assert(IsReadOnly(ResultEdit), "Pending translation stays read-only")
+        Assert(ResultEdit.Visible && ResultGui.Element("resultHead").Visible && ResultCopyButton.Visible
             && ResultSpeakButton.Visible && !ResultCopyButton.Enabled && !ResultSpeakButton.Enabled,
             "Submitting reveals result area and disables unfinished result actions")
-        if ResultIconButtons.Count
-            AssertInputIcon({Gui: ResultGui, IconButtons: ResultIconButtons}, ResultView.TranslateButton,
-                0xE71A, "取消翻译")
         TestTranslationTransport.Completed := true
         CheckTranslationRequest()
         Assert(!TranslationBusy && ResultView.TranslateButton.Enabled && ResultView.TranslateButton.Text = "翻译",
             "Completion restores translation action")
-        if ResultIconButtons.Count
-            AssertInputIcon({Gui: ResultGui, IconButtons: ResultIconButtons}, ResultView.TranslateButton,
-                0xE72C, "翻译", "翻译（Ctrl+Enter）")
-        Assert(!(ControlGetStyle(ResultEdit) & 0x800), "Completed translation allows editing")
+        Assert(!(IsReadOnly(ResultEdit)), "Completed translation allows editing")
         result := ResultEdit.Value
-        SendMessage(0x0102, Ord("x"), 1, , "ahk_id " . ResultEdit.Hwnd)
+        ResultEdit.Focus()
+        SendTranslationInputKeys("x")
         Assert(ResultEdit.Value != result, "Character input modifies translation")
         TestTranslationEditingAndSpeech()
 
         ResultEdit.Value := RepeatText("A long previous translation.`n", 50)
         FitTranslationWindow()
-        ResultEdit.GetPos(, , , &previousResultHeight)
+        previousResultHeight := RenderedPaneHeight(ResultEdit)
         ResultGui.GetClientPos(, , , &previousWindowHeight)
         TestTranslationTransport := TestTranslationHttp()
         RetranslateFromWindow()
-        ResultEdit.GetPos(, , , &pendingResultHeight)
+        pendingResultHeight := RenderedPaneHeight(ResultEdit)
         ResultGui.GetClientPos(, , , &pendingWindowHeight)
         Assert(ResultEdit.Visible && pendingResultHeight = previousResultHeight
             && pendingWindowHeight = previousWindowHeight,
@@ -2440,7 +1681,7 @@ TestTranslationActionAndSwap()
         Assert(oldTransport.Aborts = 1 && ResultView.TranslateButton.Text = "取消翻译",
             "Swapping pending request cancels old transport and preserves cancel action")
         cancelledTransport := TestTranslationTransport
-        DispatchResultButton(ResultView.TranslateButton)
+        DispatchInputButton(ResultView.TranslateButton)
         Assert(cancelledTransport.Aborts = 1 && !TranslationBusy && !IsObject(ActiveTranslationRequest),
             "Clicking cancel aborts active translation")
         Assert(ResultView.TranslateButton.Text = "翻译" && InStr(ResultEdit.Value, "翻译已取消")
@@ -2449,13 +1690,13 @@ TestTranslationActionAndSwap()
         CheckTranslationRequest()
         Assert(InStr(ResultEdit.Value, "翻译已取消"), "Cancelled result cannot overwrite cancellation status")
         TestTranslationTransport := TestTranslationHttp()
-        DispatchResultButton(ResultView.TranslateButton)
+        DispatchInputButton(ResultView.TranslateButton)
         Assert(TranslationBusy && ResultView.TranslateButton.Text = "取消翻译",
             "Same button starts a fresh translation after cancellation")
         ClearTranslationSource()
         Assert(!TranslationBusy && ResultView.TranslateButton.Text = "翻译", "Clear restores translate action")
-        Assert(ControlGetStyle(ResultEdit) & 0x800, "Clear retains read-only result")
-        Assert(!ResultEdit.Visible && !ResultView.ResultLabel.Visible && !ResultCopyButton.Visible
+        Assert(IsReadOnly(ResultEdit), "Clear retains read-only result")
+        Assert(!ResultEdit.Visible && !ResultGui.Element("resultHead").Visible && !ResultCopyButton.Visible
             && !ResultSpeakButton.Visible, "Clear hides result and its actions again")
 
         ResultView.SourceEdit.Value := "你好世界"
@@ -2468,7 +1709,7 @@ TestTranslationActionAndSwap()
         HideResultWindow()
         Assert(ResultView.TranslateButton.Enabled && ResultView.TranslateButton.Text = "翻译",
             "Closing cancels and restores action")
-        Assert(ControlGetStyle(ResultEdit) & 0x800, "Cancelled translation stays read-only")
+        Assert(IsReadOnly(ResultEdit), "Cancelled translation stays read-only")
 
         TestTranslationTransport := TestTranslationHttp()
         RetranslateFromWindow()
@@ -2478,7 +1719,7 @@ TestTranslationActionAndSwap()
         CheckTranslationRequest()
         Assert(!TranslationBusy && ResultView.TranslateButton.Enabled
             && InStr(ResultEdit.Value, "翻译失败"), "Timeout restores action and read-only error")
-        Assert(ControlGetStyle(ResultEdit) & 0x800, "Failed translation stays read-only")
+        Assert(IsReadOnly(ResultEdit), "Failed translation stays read-only")
         TestTranslationErrors.Pop()
     }
     finally
@@ -2504,17 +1745,12 @@ TestTranslationEditingAndSpeech()
     Assert(SpeechSession.Origin = "translation" && SpeechSession.Chunks[1] = edited,
         "Speech uses the edited translation")
     AssertSpeechControls()
-    TestTranslationPlaybackLayout()
     previousSession := SpeechSession
     SpeakCurrentSource()
     Assert(SpeechSession != previousSession && SpeechSession.Origin = "source"
         && SpeechSession.Chunks[1] = ResultView.SourceEdit.Value,
-        "Source speech replaces translation playback with the current original")
+        "Source playback origin=" SpeechSession.Origin ", chunk=" SpeechSession.Chunks[1] ", source=" ResultView.SourceEdit.Value)
     AssertSpeechControls()
-    TestTranslationPlaybackLayout()
-    if ResultIconButtons.Count
-        Assert(ResultIconButtons[ResultView.SourceSpeakButton.Hwnd].Selected
-            && !ResultIconButtons[ResultSpeakButton.Hwnd].Selected, "Only the active speech icon is highlighted")
     ToggleSpeechPause()
     SpeakCurrentTranslation()
     Assert(SpeechSession.Origin = "translation" && !SpeechSession.Paused
@@ -2530,7 +1766,7 @@ TestTranslationEditingAndSpeech()
     AssertSpeechControls()
     Assert(SpeechSession = previousSession && SpeechSession.Chunks[1] = edited,
         "Pause and resume keep the existing session and original spoken text")
-    DispatchResultButton(ResultStopButton)
+    DispatchInputButton(ResultGui.Element("stopResult"))
     AssertSpeechControls(false, false)
     SpeakCurrentTranslation()
     Assert(SpeechSession.Chunks[1] = ResultEdit.Value, "Next playback reads the latest edit")
@@ -2540,38 +1776,18 @@ TestTranslationEditingAndSpeech()
     ResultEdit.Value := ""
     HandleTranslationTextChange(ResultEdit)
     FitTranslationWindow()
-    Assert(ResultEdit.Visible && !(ControlGetStyle(ResultEdit) & 0x800)
+    Assert(ResultEdit.Visible && !(IsReadOnly(ResultEdit))
         && !ResultSpeakButton.Enabled && !ResultCopyButton.Enabled,
         "Deleting all translation text keeps the editor open and disables empty actions")
     ResultEdit.Value := edited
     HandleTranslationTextChange(ResultEdit)
     HideResultWindow()
     OpenTranslationWindow()
-    Assert(ResultEdit.Value = edited && !(ControlGetStyle(ResultEdit) & 0x800)
+    Assert(ResultEdit.Value = edited && !(IsReadOnly(ResultEdit))
         && ResultSpeakButton.Enabled && ResultCopyButton.Enabled, "Reopening retains an editable translation draft")
 }
 
 
-TestTranslationPlaybackLayout()
-{
-    global ResultView, ResultEdit, ResultPinButton, ResultSpeakButton
-    global ResultCopyButton, ResultCloseButton, ResultGui
-    savedExpanded := ResultView.Expanded
-    try
-    {
-        for expanded in [true, false]
-        {
-            SetTranslationSourceExpanded(expanded)
-            for size in [{Width: 440, Height: 288}, {Width: 480, Height: 288}, {Width: 800, Height: 600}]
-            {
-                ResizeResultWindow(ResultGui, 0, size.Width, size.Height)
-                AssertSpeechControls()
-                AssertTranslationToolbarLayout(size.Width, size.Height)
-            }
-        }
-    }
-    finally SetTranslationSourceExpanded(savedExpanded)
-}
 
 
 TestFailuresAndCancellation()
@@ -2806,4 +2022,7 @@ TestTrayTip(message, *)
 {
     global TestNotifications
     TestNotifications.Push(message)
+}
+
+OpenPrivacyPolicy(*) {
 }

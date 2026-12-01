@@ -1,308 +1,98 @@
 ShowSettings(page := 1, *)
 {
-    global CONFIG, IS_PACKAGED, SettingsDialog
-    global TRANSLATION_SERVICES, SPEECH_VOICES, SPEECH_SPEEDS
-
-    if IsObject(SettingsDialog)
-    {
+    global CONFIG, IS_PACKAGED, SettingsDialog, TRANSLATION_SERVICES, SPEECH_VOICES, SPEECH_SPEEDS
+    if IsObject(SettingsDialog) {
         SelectSettingsPage(SettingsDialog, page)
-        WinActivate("ahk_id " . SettingsDialog.Gui.Hwnd)
+        WinActivate(SettingsDialog.Gui)
         return
     }
 
-    palette := GetAppearancePalette()
-    window := Gui("-MinimizeBox -MaximizeBox", "译读设置")
-    window.MarginX := 10
-    window.MarginY := 10
-    window.BackColor := palette.WindowBackground
-    window.SetFont("s10 c" . palette.Text, "Microsoft YaHei UI")
-    ; Native buttons retain keyboard access and accessible names; draw the flat header ourselves.
-    headers := []
-    knownControls := Map()
-    headerX := 10
-    for index, item in [{Label: "常规", Width: 56}, {Label: "翻译与朗读", Width: 104}, {Label: "快捷键", Width: 72}]
-    {
-        button := window.AddButton("x" . headerX . " y10 w" . item.Width . " h28", item.Label)
-        headers.Push(button)
-        knownControls[button.Hwnd] := true
-        button.GetPos(, , &headerWidth)
-        headerX += headerWidth + 8
-    }
-    pages := []
-    window.AddText("x10 y48 w56 h26 +0x200", "主题")
-    themeList := window.AddDropDownList("x74 y48 w336 +0x210", ["跟随系统", "深色", "浅色"])
-    themeList.Choose(CONFIG.ColorTheme = "dark" ? 2 : CONFIG.ColorTheme = "light" ? 3 : 1)
-    transparency := window.AddCheckbox("x10 y82 w400 h26", "窗口半透明")
-    transparency.Value := CONFIG.WindowTransparency
-    resultPosition := window.AddCheckbox("x10 y116 w400 h26", "翻译结果显示在鼠标旁")
-    resultPosition.Value := CONFIG.ShowResultAtMouse
-    autostart := window.AddCheckbox("x10 y150 w400 h26", "开机自启")
-    autostart.Value := IsAutostartEnabled()
-    admin := 0
-    if !IS_PACKAGED
-    {
-        admin := window.AddCheckbox("x10 y184 w400 h26", "以管理员身份启动（重启后生效）")
-        admin.Value := CONFIG.RunAsAdmin
-    }
-
-    pages.Push(CaptureSettingsPage(window, knownControls))
-    serviceLabels := [], voiceLabels := [], speedLabels := []
-    for item in TRANSLATION_SERVICES
-        serviceLabels.Push(item.Label)
-    for item in SPEECH_VOICES
-        voiceLabels.Push(item.Label)
-    for item in SPEECH_SPEEDS
-        speedLabels.Push(item.Label)
-    window.AddText("x10 y48 w56 h26 +0x200", "翻译服务")
-    serviceList := window.AddDropDownList("x74 y48 w336 +0x210", serviceLabels)
-    serviceList.Choose(GetTranslationServiceIndex(CONFIG.TranslationService))
-    window.AddText("x10 y82 w56 h26 +0x200", "朗读音色")
-    voiceList := window.AddDropDownList("x74 y82 w336 +0x210", voiceLabels)
-    voiceList.Choose(GetSpeechVoiceIndex(CONFIG.SpeechVoice))
-    window.AddText("x10 y116 w56 h26 +0x200", "朗读速度")
-    speedList := window.AddDropDownList("x74 y116 w336 +0x210", speedLabels)
-    speedList.Choose(GetSpeechSpeedIndex(CONFIG.SpeechSpeed))
-    consent := window.AddCheckbox("x10 y150 w400 h26", "同意使用在线翻译和在线朗读")
-    consent.Value := CONFIG.OnlineServicesConsent
-    window.SetFont("s9 c" . palette.MutedText)
-    disclosure := window.AddText("x10 y184 w400 h40", "翻译文本会发送到所选翻译服务，朗读文本会发送到 Microsoft 在线语音服务。请勿提交敏感内容。")
-    privacyLink := window.AddLink("x10 y232 w400 h24", '<a href="https://yidu.iapp.run/privacy.html">查看完整隐私政策</a>')
-    window.SetFont("s10 c" . palette.Text)
-
-    pages.Push(CaptureSettingsPage(window, knownControls))
-    window.AddText("x10 y48 w56 h26 +0x200", "翻译")
-    translationButton := window.AddButton("x74 y48 w336 h26", FormatHotkey(CONFIG.Hotkey))
-    window.AddText("x10 y82 w56 h26 +0x200", "朗读")
-    speechButton := window.AddButton("x74 y82 w336 h26", FormatHotkey(CONFIG.SpeakHotkey))
-    window.SetFont("s9 c" . palette.MutedText)
-    hint := window.AddText("x10 y116 w400 h36", "点击按键录入；Esc 取消，Backspace 清除。`n支持 Ctrl、Alt、Shift、Win 组合键或功能键。")
-    window.SetFont("s10 c" . palette.Text)
-    pages.Push(CaptureSettingsPage(window, knownControls))
-    errorText := window.AddText("x10 y284 w400 h40 Hidden cD84A4A", "")
-    restoreButton := window.AddButton("x10 y284 w72 h26", "恢复默认")
-    saveButton := window.AddButton("x274 yp w72 h26 Default", "保存")
-    cancelButton := window.AddButton("x354 yp w56 h26", "取消")
-    dialog := {
-        Gui: window, Initializing: true, Page: page, HeaderButtons: headers, PageControls: pages, ThemeList: themeList, Transparency: transparency,
-        ResultPosition: resultPosition, Autostart: autostart, Admin: admin,
-        ServiceList: serviceList, VoiceList: voiceList, SpeedList: speedList, Consent: consent,
-        TranslationButton: translationButton, SpeechButton: speechButton,
-        TranslationHotkey: CONFIG.Hotkey, SpeechHotkey: CONFIG.SpeakHotkey,
-        ErrorText: errorText, Hint: hint, Disclosure: disclosure, RestoreButton: restoreButton,
-        SaveButton: saveButton, CancelButton: cancelButton, Width: 420,
-        PageBottoms: [IS_PACKAGED ? 176 : 210, 256, 152], Hook: 0, Recording: ""
-    }
-    translationButton.OnEvent("Click", StartHotkeyRecording.Bind(dialog, "Translation"))
-    speechButton.OnEvent("Click", StartHotkeyRecording.Bind(dialog, "Speech"))
-    for index, button in headers
-        button.OnEvent("Click", SelectSettingsPage.Bind(dialog, index))
-    themeList.OnEvent("Change", PreviewSettingsAppearance.Bind(dialog))
-    transparency.OnEvent("Click", PreviewSettingsAppearance.Bind(dialog))
-    restoreButton.OnEvent("Click", RestoreSettingsDefaults.Bind(dialog))
-    saveButton.OnEvent("Click", SaveSettings.Bind(dialog))
-    cancelButton.OnEvent("Click", CloseSettings.Bind(dialog))
+    window := SciterWindow("settings", "-MinimizeBox -MaximizeBox", "译读设置")
+    dialog := {Gui: window, Page: page, ThemeList: window.Element("theme"),
+        Transparency: window.Element("transparency"), ResultPosition: window.Element("atMouse"),
+        Autostart: window.Element("startup"), Admin: IS_PACKAGED ? 0 : window.Element("admin"),
+        ServiceList: window.Element("service"), VoiceList: window.Element("voice"), SpeedList: window.Element("speed"),
+        Consent: window.Element("consent"), TranslationButton: window.Element("translationKey"),
+        SpeechButton: window.Element("speechKey"), SaveButton: window.Element("save"), ErrorText: window.Element("error"),
+        TranslationHotkey: CONFIG.Hotkey, SpeechHotkey: CONFIG.SpeakHotkey, Hook: 0, Recording: ""}
+    dialog.ThemeList.Options(["跟随系统", "深色", "浅色"], CONFIG.ColorTheme = "dark" ? 2 : CONFIG.ColorTheme = "light" ? 3 : 1)
+    dialog.Transparency.Value := CONFIG.WindowTransparency
+    dialog.ResultPosition.Value := CONFIG.ShowResultAtMouse
+    dialog.Autostart.Value := IsAutostartEnabled()
+    window.Element("admin").Visible := !IS_PACKAGED
+    if IsObject(dialog.Admin)
+        dialog.Admin.Value := CONFIG.RunAsAdmin
+    dialog.ServiceList.Options(TRANSLATION_SERVICES, GetTranslationServiceIndex(CONFIG.TranslationService))
+    dialog.VoiceList.Options(SPEECH_VOICES, GetSpeechVoiceIndex(CONFIG.SpeechVoice))
+    dialog.SpeedList.Options(SPEECH_SPEEDS, GetSpeechSpeedIndex(CONFIG.SpeechSpeed))
+    dialog.Consent.Value := CONFIG.OnlineServicesConsent
+    dialog.TranslationButton.Text := CONFIG.Hotkey = "" ? "点击录入" : FormatHotkey(CONFIG.Hotkey)
+    dialog.SpeechButton.Text := CONFIG.SpeakHotkey = "" ? "点击录入" : FormatHotkey(CONFIG.SpeakHotkey)
+    window.Actions := Map("policy", OpenPrivacyPolicy, "preview", ApplyAppearanceToOpenWindows,
+        "save", SaveSettings.Bind(dialog), "close", CloseSettings.Bind(dialog), "defaults", RestoreSettingsDefaults.Bind(dialog),
+        "translationKey", StartHotkeyRecording.Bind(dialog, "Translation"), "speechKey", StartHotkeyRecording.Bind(dialog, "Speech"))
+    loop 3
+        window.Actions["page" A_Index] := SelectSettingsPage.Bind(dialog, A_Index)
     window.OnEvent("Close", CloseSettings.Bind(dialog))
     window.OnEvent("Escape", CloseSettings.Bind(dialog))
     SettingsDialog := dialog
-    ; AddButton normalizes the button type, so apply BS_OWNERDRAW after creation.
-    ; Keep the native button for accessible captions, focus and keyboard activation.
-    for button in headers
-        DllCall(A_PtrSize = 8 ? "user32\SetWindowLongPtrW" : "user32\SetWindowLongW",
-            "Ptr", button.Hwnd, "Int", -16, "Ptr", (ControlGetStyle(button) & ~0xF) | 0xB, "Ptr")
-    try
-    {
+    try {
         SetConfiguredHotkeysEnabled(false)
         OnMessage(0x0006, HandleSettingsActivation)
         OnMessage(0x0100, HandleSettingsPageKeyDown)
         SelectSettingsPage(dialog, page)
-        ApplySettingsAppearance(dialog)
-        dialog.Initializing := false
-        LayoutSettings(dialog, true)
-    }
-    catch
-    {
+        ApplyWindowTheme(window)
+        window.Show("w440 h370")
+        window.Element("tab" page).Focus()
+        ApplyWindowTransparency(window)
+    } catch {
         CloseSettings(dialog)
         throw
     }
 }
 
-
-PreviewSettingsAppearance(dialog, *)
-{
-    ApplyAppearanceToOpenWindows()
-}
-
-
-CaptureSettingsPage(window, knownControls)
-{
-    controls := []
-    for control in window
-    {
-        if !knownControls.Has(control.Hwnd)
-        {
-            controls.Push(control)
-            knownControls[control.Hwnd] := true
-        }
-    }
-    return controls
-}
-
-
 SelectSettingsPage(dialog, page, *)
 {
     StopHotkeyRecording(dialog)
     dialog.Page := page
-    for index, controls in dialog.PageControls
-    {
-        for control in controls
-            control.Visible := index = page
+    loop 3 {
+        dialog.Gui.Element("page" A_Index).Visible := A_Index = page
+        tab := dialog.Gui.Element("tab" A_Index)
+        if A_Index = page
+            tab.Op("attr", "active", "")
+        else
+            tab.Op("attr", "active")
     }
-    palette := GetAppearancePalette()
-    for index, button in dialog.HeaderButtons
-        button.SetFont("w" . (index = page ? 600 : 400) . " c" . palette.Text)
-    LayoutSettings(dialog)
-    if !dialog.Initializing
-        RedrawGuiWindow(dialog.Gui)
 }
-
 
 HandleSettingsPageKeyDown(wParam, lParam, message, hwnd)
 {
     global SettingsDialog
-    if !IsObject(SettingsDialog)
+    if !IsObject(SettingsDialog) || hwnd != SettingsDialog.Gui.View
         return
     dialog := SettingsDialog
-    if hwnd != dialog.Gui.Hwnd && !DllCall("IsChild", "Ptr", dialog.Gui.Hwnd, "Ptr", hwnd)
-        return
-    page := dialog.Page
     if wParam = 0x09 && GetKeyState("Ctrl")
-        page := Mod(page - 1 + (GetKeyState("Shift") ? 2 : 1), 3) + 1
-    else
-    {
-        headerIndex := 0
-        for index, button in dialog.HeaderButtons
-        {
-            if button.Hwnd = hwnd
-                headerIndex := index
-        }
-        if !headerIndex
+        page := Mod(dialog.Page + (GetKeyState("Shift") ? 1 : 0), 3) + 1
+    else {
+        if !RegExMatch(dialog.Gui.Call("focused"), "^tab([123])$", &match)
             return
-        switch wParam
-        {
-            case 0x25: page := Mod(headerIndex + 1, 3) + 1
-            case 0x27: page := Mod(headerIndex, 3) + 1
+        switch wParam {
+            case 0x25: page := Mod(Integer(match[1]) + 1, 3) + 1
+            case 0x27: page := Mod(Integer(match[1]), 3) + 1
             case 0x24: page := 1
             case 0x23: page := 3
             default: return
         }
     }
     SelectSettingsPage(dialog, page)
-    dialog.HeaderButtons[page].Focus()
+    dialog.Gui.Element("tab" page).Focus()
     return 0
 }
-
-
-DrawSettingsPageButton(lParam)
-{
-    global SettingsDialog
-    if !IsObject(SettingsDialog)
-        return false
-    hwndOffset := A_PtrSize = 8 ? 24 : 20
-    controlHwnd := NumGet(lParam, hwndOffset, "Ptr")
-    page := 0
-    for index, control in SettingsDialog.HeaderButtons
-    {
-        if control.Hwnd = controlHwnd
-            page := index
-    }
-    if !page
-        return false
-    control := SettingsDialog.HeaderButtons[page]
-    selected := SettingsDialog.Page = page
-    palette := GetAppearancePalette()
-    accent := palette.DarkTitleBar ? "60A5FA" : "2563EB"
-    dc := NumGet(lParam, hwndOffset + A_PtrSize, "Ptr")
-    state := NumGet(lParam, 16, "UInt")
-    rect := Buffer(16, 0)
-    DllCall("RtlMoveMemory", "Ptr", rect, "Ptr", lParam + hwndOffset + 2 * A_PtrSize, "UPtr", 16)
-    savedDC := DllCall("gdi32\SaveDC", "Ptr", dc, "Int")
-    try
-    {
-        brush := DllCall("gdi32\CreateSolidBrush", "UInt",
-            RgbToColorRef(state & 1 ? palette.SelectionBackground : palette.WindowBackground), "Ptr")
-        DllCall("user32\FillRect", "Ptr", dc, "Ptr", rect, "Ptr", brush)
-        DllCall("gdi32\DeleteObject", "Ptr", brush)
-        font := SendMessage(0x0031, , , , "ahk_id " . controlHwnd)
-        if font
-            DllCall("gdi32\SelectObject", "Ptr", dc, "Ptr", font)
-        DllCall("gdi32\SetBkMode", "Ptr", dc, "Int", 1)
-        DllCall("gdi32\SetTextColor", "Ptr", dc, "UInt",
-            RgbToColorRef(selected ? accent : palette.MutedText))
-        DllCall("user32\DrawTextW", "Ptr", dc, "Str", control.Text, "Int", -1, "Ptr", rect, "UInt", 0x825)
-        dpi := 96
-        try dpi := DllCall("user32\GetDpiForWindow", "Ptr", controlHwnd, "UInt")
-        focused := state & 0x10 && !(state & 0x200)
-        if selected || focused
-        {
-            ; Indicate keyboard focus with the underline as well, without a button frame.
-            thickness := selected ? (focused ? 3 : 2) : 1
-            NumPut("Int", NumGet(rect, 12, "Int") - Max(1, Round(thickness * dpi / 96)), rect, 4)
-            brush := DllCall("gdi32\CreateSolidBrush", "UInt", RgbToColorRef(accent), "Ptr")
-            DllCall("user32\FillRect", "Ptr", dc, "Ptr", rect, "Ptr", brush)
-            DllCall("gdi32\DeleteObject", "Ptr", brush)
-        }
-    }
-    finally DllCall("gdi32\RestoreDC", "Ptr", dc, "Int", savedDC)
-    return true
-}
-
-
-
-LayoutSettings(dialog, activate := false)
-{
-    ; Use the same margins, gaps and measured button sizes as input/result windows.
-    margin := dialog.Gui.MarginX
-    gap := 8
-    actionY := dialog.PageBottoms[dialog.Page] + gap
-    hasMessage := dialog.ErrorText.Text != ""
-    dialog.ErrorText.Visible := hasMessage
-    if hasMessage
-    {
-        dialog.ErrorText.Move(margin, actionY)
-        dialog.ErrorText.GetPos(, , , &messageHeight)
-        actionY += messageHeight + gap
-    }
-    dialog.SaveButton.GetPos(, , &saveWidth, &buttonHeight)
-    dialog.CancelButton.GetPos(, , &cancelWidth)
-    dialog.RestoreButton.Move(margin, actionY)
-    dialog.SaveButton.Move(dialog.Width - margin - cancelWidth - gap - saveWidth, actionY)
-    dialog.CancelButton.Move(dialog.Width - margin - cancelWidth, actionY)
-    dialog.Gui.Show("w" . dialog.Width . " h" . (actionY + buttonHeight + margin)
-        . (dialog.Initializing ? " Hide" : (activate ? "" : " NA")))
-}
-
-
-ApplySettingsAppearance(dialog)
-{
-    ApplyAppearanceToExistingWindow(dialog.Gui, false)
-    for control in [dialog.ThemeList, dialog.ServiceList, dialog.VoiceList, dialog.SpeedList]
-    {
-        ApplyDropDownTheme(control)
-        MatchDropDownHeight(dialog.SaveButton, control)
-    }
-    palette := GetAppearancePalette()
-    dialog.Hint.SetFont("c" . palette.MutedText)
-    dialog.Disclosure.SetFont("c" . palette.MutedText)
-    dialog.ErrorText.SetFont("cD84A4A")
-    RedrawGuiWindow(dialog.Gui)
-}
-
 
 SetSettingsMessage(dialog, message)
 {
     dialog.ErrorText.Text := message
-    dialog.ErrorText.Move(, , , Max(40, StrSplit(message, "`n").Length * 20))
-    LayoutSettings(dialog)
+    dialog.ErrorText.Visible := message != ""
 }
 
 
@@ -351,7 +141,7 @@ RestoreSettingsDefaults(dialog, *)
     }
     SetSettingsMessage(dialog, "")
     if dialog.Page = 1
-        PreviewSettingsAppearance(dialog)
+        ApplyAppearanceToOpenWindows()
 }
 
 

@@ -1,7 +1,6 @@
-param(
+﻿param(
     [string]$AutoHotkeyPath = (Join-Path $env:ProgramFiles 'AutoHotkey\v2\AutoHotkey64.exe'),
     [switch]$Online,
-    [switch]$TextButtons,
     [switch]$TranslationOnly
 )
 
@@ -23,7 +22,7 @@ try {
     $globals = Get-SourceBlock 'global SpeechAudioPath :=' 'LoadConfig()'
     $speech = Get-SourceBlock "`nStartEdgeSpeech(" "`nCleanupSpeech(*)`n"
     $speech = $speech.Replace('TrayTip(', 'TestTrayTip(')
-    $worker = Get-SourceBlock "`nBuildEdgeSpeechWorkerPowerShell(" "`nGetAppearancePalette()`n"
+    $worker = Get-SourceBlock "`nBuildEdgeSpeechWorkerPowerShell(" "`nGetEffectiveColorTheme()`n"
     $tray = Get-SourceBlock "`nSetupTrayMenu()`n{`n" "`nShowAboutDialog(*)`n"
     $configFunctions = Get-SourceBlock "`nLoadConfig()`n{`n" "`nEnsureConfiguredElevation()`n"
     $voiceFunctions = Get-SourceBlock "`nSetSpeechVoice(voice, *)`n" "`nToggleInputPinned("
@@ -34,12 +33,8 @@ try {
     $privacyActions = $privacyActions.Replace('TrayTip(', 'TestTrayTip(')
     $startup = "`nTestStartup()`n{`n" + (Get-SourceBlock "`nSetupTrayMenu()`nif" "`nSetApplicationIcon()`n{`n") + "`n}`n"
     $inputFunctions = Get-SourceBlock "`nPromptForText(" "`nSetSpeechVoice(voice, *)`n"
-    if ($TextButtons) {
-        $inputFunctions = $inputFunctions.Replace('useIcons := HasInputIconFont()', 'useIcons := false')
-    }
     $inputFunctions = $inputFunctions.Replace('A_Clipboard', 'TestInputClipboard')
-    $inputFunctions = $inputFunctions.Replace('global InputDrafts', 'global InputDrafts, TestInputClipboard')
-    $inputFunctions = $inputFunctions.Replace('inputGui.Show("w"', 'inputGui.Show("Hide w"')
+    $inputFunctions = $inputFunctions.Replace('ActiveInputDialog, InputDrafts', 'ActiveInputDialog, InputDrafts, TestInputClipboard')
     $inputFunctions = $inputFunctions.Replace('WinWaitClose("ahk_id " . inputGui.Hwnd)',
         'SetTimer(InspectTestInput.Bind(selectorType), -1)' + "`n    " + 'WinWaitClose("ahk_id " . inputGui.Hwnd)')
     $inputEvents = Get-SourceBlock "`nToggleInputPinned(" "`nGetTranslationTargetLanguage("
@@ -57,17 +52,12 @@ try {
     $translationEvents = Get-SourceBlock "`nRetryCurrentTranslationChunk()`n" "`nBuildTranslationRequest("
     $hideResult = Get-SourceBlock "`nHideResultWindow(*)`n" "`nCopyCurrentTranslation(*)`n"
     $resultCreate = Get-SourceBlock "`nCreateResultWindow()`n" "`nHideResultWindow(*)`n"
-    if ($TextButtons) {
-        $resultCreate = $resultCreate.Replace('useIcons := HasInputIconFont()', 'useIcons := false')
-    }
     $resultCommands = Get-SourceBlock "`nCopyCurrentTranslation(*)`n" "`nStartEdgeSpeech("
-    $resultResize = Get-SourceBlock "`nResizeResultWindow(" "`nclass JsonParser`n"
+
     $windowRect = Get-SourceBlock "`nGetPhysicalWindowRect(" "`nMoveWindowPhysical("
-    $appearance = Get-SourceBlock "`nGetAppearancePalette()`n" "`nApplyAppearanceToOpenWindows()`n"
-    $appearanceUpdate = Get-SourceBlock "`nApplyAppearanceToOpenWindows()`n" "`nSetPreferredAppColorMode("
-    $appearanceUpdate = $appearanceUpdate.Replace('ApplyAppearanceToOpenWindows()', 'RenderAppearanceToOpenWindows()')
-    $dropDownTheme = Get-SourceBlock "`nSetPreferredAppColorMode(" "`nRedrawGuiWindow("
-    $redraw = Get-SourceBlock "`nRedrawGuiWindow(" "`nResizeResultWindow("
+    $appearance = Get-SourceBlock "`nGetEffectiveColorTheme()`n" "`nApplyAppearanceToOpenWindows()`n"
+    $appearanceUpdate = (Get-SourceBlock "`nApplyAppearanceToOpenWindows()`n" "`nclass JsonParser").Replace(
+        'ApplyAppearanceToOpenWindows()', 'RenderAppearanceToOpenWindows()')
     $settingsModule = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '..\settings\Settings.ahk')).Replace("`r`n", "`n")
     $restartStart = $settingsModule.IndexOf("`nOfferSettingsRestart(runAsAdmin)`n{")
     $restartEnd = $settingsModule.IndexOf("`nWriteSettingsConfig(settings)", $restartStart)
@@ -78,13 +68,15 @@ try {
         ('global TestTranslationOnly := ' + $TranslationOnly.IsPresent.ToString().ToLowerInvariant()) + "`n" +
         '#Include ' + (Join-Path $PSScriptRoot '..\speech\EdgeSpeechToken.ahk') + "`n" +
         '#Include ' + (Join-Path $PSScriptRoot '..\settings\Hotkeys.ahk') + "`n" +
+        '#Include ' + (Join-Path $PSScriptRoot '..\ui\Sciter.ahk') + "`n" +
+        'Sciter.Directory := "' + (Resolve-Path (Join-Path $PSScriptRoot '..\ui')).Path + '"' + "`n" +
         $settingsModule + "`n" +
         $settings + $menuGlobals + $globals + $tests + $speech + $worker + $tray +
         $configFunctions + $voiceFunctions + $format + $autostartAction +
         $resultPositionAction + $privacyActions + $startup + $inputFunctions +
         $inputEvents + $translationEntry + $speakText + $translationLanguages + $translationRequests + $urlEncoding + $translationStart + $translationEvents + $hideResult +
-        $resultCreate + $resultDisplay + $resultCommands + $resultResize +
-        $windowRect + $appearance + $appearanceUpdate + $dropDownTheme + $redraw, [Text.UTF8Encoding]::new($true))
+        $resultCreate + $resultDisplay + $resultCommands +
+        $windowRect + $appearance + $appearanceUpdate, [Text.UTF8Encoding]::new($true))
 
     & $AutoHotkeyPath /ErrorStdOut /iLib (Join-Path $testDirectory 'includes.txt') (Join-Path $PSScriptRoot '..\YiDu.ahk') | Write-Output
     if ($LASTEXITCODE -ne 0) { throw 'AutoHotkey source validation failed.' }
