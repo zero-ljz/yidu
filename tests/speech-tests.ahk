@@ -626,12 +626,16 @@ InspectTestInput(mode)
             dpi := DllCall("GetDpiForWindow", "Ptr", dialog.Gui.Hwnd, "UInt")
             expectedMinimum := Round(minimumWidth * dpi / 96) + windowWidth - NumGet(clientRect, 8, "Int")
             Assert(Abs(NumGet(minMaxInfo, 24, "Int") - expectedMinimum) <= 1, "Speech window minimum allows compact row")
+            ExerciseResizeGesture(dialog.Gui, dialog.CancelButton, 8, 80, 60)
+            dialog.Gui.GetClientPos(, , &width, &height)
+            AssertInputLayout(dialog, width, height)
+            dialog.Edit.GetPos(, , &editWidth, &editHeight)
+            Assert(editWidth = width - 20 && editHeight = height - 56,
+                "Speech editor fills the final client area on release")
         }
         for size in [{Width: minimumWidth, Height: 200}, {Width: 800, Height: 380}]
         {
-            ResizeInputWindow(dialog.Edit, dialog.PinButton, dialog.SelectorList,
-                dialog.SpeedButton, dialog.SubmitButton, dialog.CancelButton,
-                dialog.Gui, 0, size.Width, size.Height)
+            ResizeInputWindow(dialog.Gui, size.Width, size.Height)
             AssertInputLayout(dialog, size.Width, size.Height)
             if mode = "voice" && size.Width = minimumWidth
             {
@@ -1500,8 +1504,7 @@ TestResultSpeechControls()
         Assert(!ResultPinned, "Result pin disabled")
         for size in [{Width: 440, Height: 288}, {Width: 480, Height: 288}, {Width: 800, Height: 600}]
         {
-            ResizeResultWindow(ResultEdit, ResultPinButton, ResultSpeakButton,
-                ResultCopyButton, ResultCloseButton, ResultGui, 0, size.Width, size.Height)
+            ResizeResultWindow(ResultGui, 0, size.Width, size.Height)
             AssertTranslationToolbarLayout(size.Width, size.Height)
             ResultCloseButton.GetPos(&closeX, &closeY, &closeWidth, &closeHeight)
             Assert(closeX + closeWidth <= size.Width - 10
@@ -1646,7 +1649,7 @@ TestUnifiedTranslationWindow()
         ShowResultAtMouse := true
         TestTranslationInputKeys()
         TestTranslationAutoHeight()
-        TestTranslationWidthOnlyResize()
+        TestTranslationInteractiveResize()
         TestTranslationMaximizedLayout()
         TestTranslationActionAndSwap()
         for size in [{Width: 440, Height: 288}, {Width: 480, Height: 288}, {Width: 800, Height: 600}]
@@ -1654,8 +1657,7 @@ TestUnifiedTranslationWindow()
             for expanded in [true, false]
             {
                 ResultView.Expanded := expanded
-                ResizeResultWindow(ResultEdit, ResultPinButton, ResultSpeakButton,
-                    ResultCopyButton, ResultCloseButton, ResultGui, 0, size.Width, size.Height)
+                ResizeResultWindow(ResultGui, 0, size.Width, size.Height)
                 previousRight := 0
                 for control in [ResultView.SourceList, ResultView.SwapButton,
                     ResultView.TargetList, ResultView.ServiceList]
@@ -2141,32 +2143,93 @@ InspectCheckboxPainting(control)
 }
 
 
-TestTranslationWidthOnlyResize()
+ExerciseResizeGesture(window, anchor, edge, deltaWidth, deltaHeight)
 {
-    global ResultGui
+    target := "ahk_id " . window.Hwnd
+    ApplyWindowResize(window)
+    anchor.GetPos(&lastX, &lastY)
+    GetPhysicalWindowRect(window.Hwnd, &left, &top, &width, &height)
+    proposed := Buffer(16)
+    steps := 32
+    layoutChanges := 0
+    Loop steps
+    {
+        newWidth := width + Round(deltaWidth * A_Index / steps)
+        newHeight := height + Round(deltaHeight * A_Index / steps)
+        NumPut("Int", left, "Int", top, "Int", left + newWidth, "Int", top + newHeight, proposed)
+        SendMessage(0x0214, edge, proposed.Ptr, , target)
+        Assert(NumGet(proposed, 8, "Int") = left + newWidth && NumGet(proposed, 12, "Int") = top + newHeight,
+            "Native sizing accepts the chosen width and height")
+        DllCall("user32\SetWindowPos", "Ptr", window.Hwnd, "Ptr", 0, "Int", 0, "Int", 0,
+            "Int", newWidth, "Int", newHeight, "UInt", 0x16)
+        Critical "Off"
+        Sleep(16)
+        Critical
+        anchor.GetPos(&x, &y)
+        if x != lastX || y != lastY
+            layoutChanges++
+        lastX := x
+        lastY := y
+    }
+    Assert(layoutChanges > 0 && layoutChanges < steps, "Controls follow the drag and coalesce rapid size changes")
+    SendMessage(0x0232, 0, 0, , target)
+    window.GetClientPos(, , &clientWidth, &clientHeight)
+    anchor.GetPos(&x, &y, &anchorWidth)
+    Assert(x + anchorWidth = clientWidth - 10 && y = clientHeight - 36,
+        "The footer matches the final client area immediately on release")
+}
+
+
+TestTranslationInteractiveResize()
+{
+    global ResultGui, ResultView, ResultCloseButton, ResultEdit
     rect := Buffer(16, 0)
     DllCall("user32\GetWindowRect", "Ptr", ResultGui.Hwnd, "Ptr", rect)
     left := NumGet(rect, 0, "Int"), top := NumGet(rect, 4, "Int")
     right := NumGet(rect, 8, "Int"), bottom := NumGet(rect, 12, "Int")
     midX := Floor((left + right) / 2), midY := Floor((top + bottom) / 2)
-    for point in [{X: midX, Y: top + 1, Hit: 18}, {X: midX, Y: bottom - 1, Hit: 18},
+    for point in [{X: midX, Y: top + 1, Hit: 12}, {X: midX, Y: bottom - 1, Hit: 15},
         {X: left + 1, Y: midY, Hit: 10}, {X: right - 1, Y: midY, Hit: 11},
-        {X: left + 1, Y: top + 1, Hit: 10}, {X: left + 1, Y: bottom - 1, Hit: 10},
-        {X: right - 1, Y: top + 1, Hit: 11}, {X: right - 1, Y: bottom - 1, Hit: 11}]
+        {X: left + 1, Y: top + 1, Hit: 13}, {X: left + 1, Y: bottom - 1, Hit: 16},
+        {X: right - 1, Y: top + 1, Hit: 14}, {X: right - 1, Y: bottom - 1, Hit: 17}]
     {
         coordinates := (point.X & 0xFFFF) | ((point.Y & 0xFFFF) << 16)
         hit := SendMessage(0x0084, 0, coordinates, , "ahk_id " . ResultGui.Hwnd)
-        Assert(hit = point.Hit, "Native window borders expose horizontal resizing only")
+        Assert(hit = point.Hit, "All four edges and corners expose native resizing")
     }
-    Loop 8
+    try
     {
-        proposed := Buffer(16, 0)
-        NumPut("Int", left - 20, "Int", top - 30, "Int", right + 40, "Int", bottom + 50, proposed)
-        SendMessage(0x0214, A_Index, proposed.Ptr, , "ahk_id " . ResultGui.Hwnd)
-        Assert(NumGet(proposed, 4, "Int") = top && NumGet(proposed, 12, "Int") = bottom,
-            "Interactive sizing keeps height and vertical position")
-        Assert(NumGet(proposed, 0, "Int") = left - 20 && NumGet(proposed, 8, "Int") = right + 40,
-            "Interactive sizing permits width changes")
+        ExerciseResizeGesture(ResultGui, ResultCloseButton, 2, 80, 0)
+        Assert(!ResultView.ManualHeight, "Width-only dragging keeps content-based height")
+        ExerciseResizeGesture(ResultGui, ResultCloseButton, 6, 0, 120)
+        ResultGui.GetClientPos(, , &width, &height)
+        ResultView.SourceEdit.GetPos(, , , &sourceHeight)
+        ResultEdit.GetPos(, &resultY, , &resultHeight)
+        Assert(ResultView.ManualHeight = height && Abs(sourceHeight - resultHeight) <= 1
+            && resultY + resultHeight = height - 46, "Editors share the manually chosen height")
+        ExerciseResizeGesture(ResultGui, ResultCloseButton, 8, -40, -60)
+        ResultGui.GetClientPos(, , &width, &height)
+        AssertTranslationToolbarLayout(width, height)
+        ResultEdit.Value := RepeatText("Wrapped translation text. ", 200)
+        QueueTranslationWindowFit()
+        Critical "Off"
+        Sleep(150)
+        Critical
+        SetTranslationSourceExpanded(false)
+        ResultGui.GetClientPos(, , , &actualHeight)
+        ResultEdit.GetPos(, &resultY, , &resultHeight)
+        Assert(actualHeight = height && resultY + resultHeight = height - 46,
+            "Content updates and collapsing the source preserve the chosen height")
+        ResultGui.Show("NA Maximize")
+        WinRestore("ahk_id " . ResultGui.Hwnd)
+        FitTranslationWindow()
+        ResultGui.GetClientPos(, , , &actualHeight)
+        Assert(actualHeight = height, "Restoring returns to the manually chosen height")
+    }
+    finally
+    {
+        ResultView.ManualHeight := 0
+        SetTranslationSourceExpanded(true)
     }
 }
 
@@ -2501,8 +2564,7 @@ TestTranslationPlaybackLayout()
             SetTranslationSourceExpanded(expanded)
             for size in [{Width: 440, Height: 288}, {Width: 480, Height: 288}, {Width: 800, Height: 600}]
             {
-                ResizeResultWindow(ResultEdit, ResultPinButton, ResultSpeakButton,
-                    ResultCopyButton, ResultCloseButton, ResultGui, 0, size.Width, size.Height)
+                ResizeResultWindow(ResultGui, 0, size.Width, size.Height)
                 AssertSpeechControls()
                 AssertTranslationToolbarLayout(size.Width, size.Height)
             }

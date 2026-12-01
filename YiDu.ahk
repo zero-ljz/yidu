@@ -1410,8 +1410,9 @@ PromptForText(windowTitle, submitLabel, selectorType := "")
         ? 300
         : (selectorType = "voice" ? (useIcons ? 412 : 524) : 360)
     inputWidth := Max(460, minimumWidth)
+    ; WS_CLIPCHILDREN keeps background painting outside the controls during live resize.
     inputGui := Gui(
-        "+Resize -MinimizeBox -MaximizeBox +MinSize"
+        "+Resize +0x02000000 -MinimizeBox -MaximizeBox +MinSize"
             . minimumWidth . "x200",
         windowTitle
     )
@@ -1502,17 +1503,7 @@ PromptForText(windowTitle, submitLabel, selectorType := "")
     cancelButton.OnEvent("Click", HandleInputSecondaryButton.Bind(inputGui))
     inputGui.OnEvent("Close", CancelTranslationInput.Bind(inputGui))
     inputGui.OnEvent("Escape", CancelTranslationInput.Bind(inputGui))
-    inputGui.OnEvent(
-        "Size",
-        ResizeInputWindow.Bind(
-            inputEdit,
-            pinButton,
-            selectorList,
-            speedButton,
-            submitButton,
-            cancelButton
-        )
-    )
+    RegisterWindowResize(inputGui)
 
     themedControls := [inputEdit, pinButton, submitButton, cancelButton]
     if IsObject(speedButton)
@@ -2163,42 +2154,134 @@ CloseInactiveResultWindow(hwnd)
 }
 
 
-ResizeInputWindow(
-    inputEdit,
-    pinButton,
-    selectorList,
-    speedButton,
-    submitButton,
-    cancelButton,
-    guiObject,
-    minMax,
-    width,
-    height
-)
+RegisterWindowResize(guiObject)
 {
-    if minMax = -1
+    guiObject.ResizeStartHeight := 0
+    guiObject.LastLayout := 0
+    guiObject.OnEvent("Size", HandleWindowSize)
+    OnMessage(0x0214, HandleInteractiveResize) ; WM_SIZING
+    OnMessage(0x0113, HandleInteractiveResize) ; WM_TIMER
+    OnMessage(0x0232, HandleInteractiveResize) ; WM_EXITSIZEMOVE
+}
+
+
+HandleWindowSize(guiObject, *)
+{
+    if !guiObject.ResizeStartHeight
+        ApplyWindowResize(guiObject)
+}
+
+
+ApplyWindowResize(guiObject)
+{
+    global ResultGui
+    if DllCall("user32\IsIconic", "Ptr", guiObject.Hwnd)
         return
 
-    inputEdit.Move(10, 10, Max(200, width - 20), Max(100, height - 56))
-    pinButton.Move(10, height - 36)
-    submitButton.GetPos(, , &submitWidth)
-    cancelButton.GetPos(, , &cancelWidth)
+    ; Queued Size events can still describe intermediate sizes after the mouse is released.
+    guiObject.GetClientPos(, , &width, &height)
+    maximized := DllCall("user32\IsZoomed", "Ptr", guiObject.Hwnd) != 0
+    last := guiObject.LastLayout
+    if !guiObject.ResizeStartHeight && last && last.Width = width && last.Height = height && last.Maximized = maximized
+        return
+
+    if guiObject != ResultGui
+        ResizeInputWindow(guiObject, width, height)
+    else if guiObject.ResizeStartHeight
+        ResizeResultWindow(guiObject, maximized, width, height)
+    else
+        FitTranslationWindow()
+    if guiObject.ResizeStartHeight
+    {
+        ; Windows can copy clipped pixels when moving a control. Invalidate its entire
+        ; face so the owner-drawn glyph or dropdown arrow is painted at its new position.
+        for control in guiObject
+        {
+            if control.Type != "Edit" && control.Visible
+                DllCall("user32\InvalidateRect", "Ptr", control.Hwnd, "Ptr", 0, "Int", false)
+        }
+        DllCall("user32\RedrawWindow", "Ptr", guiObject.Hwnd, "Ptr", 0, "Ptr", 0,
+            "UInt", 0x0180) ; RDW_ALLCHILDREN | RDW_UPDATENOW
+    }
+    else
+    {
+        ; Content fitting may have changed the translation window's height.
+        guiObject.GetClientPos(, , &width, &height)
+    }
+    guiObject.LastLayout := {Width: width, Height: height, Maximized: maximized}
+}
+
+
+HandleInteractiveResize(wParam, lParam, message, hwnd)
+{
+    global ResultGui, ResultView
+    static resizeTimerId := 0x5944535A
+    static resizeInterval := 150
+    if message = 0x0113 && wParam != resizeTimerId
+        return
+    window := GuiFromHwnd(hwnd)
+    if !window || !window.HasOwnProp("ResizeStartHeight")
+        return
+
+    if message = 0x0214 && !window.ResizeStartHeight
+    {
+        window.GetClientPos(, , , &height)
+        window.ResizeStartHeight := height
+        window.NextResizePaint := DllCall("kernel32\GetTickCount64", "Int64") + resizeInterval
+        DllCall("user32\SetTimer", "Ptr", hwnd, "UPtr", resizeTimerId, "UInt", resizeInterval, "Ptr", 0, "UPtr")
+        return
+    }
+    if !window.ResizeStartHeight
+        return
+
+    if message != 0x0232
+    {
+        ; Continuous sizing messages can delay WM_TIMER. Either message can draw the next frame.
+        now := DllCall("kernel32\GetTickCount64", "Int64")
+        if now >= window.NextResizePaint
+        {
+            window.NextResizePaint := now + resizeInterval
+            ApplyWindowResize(window)
+        }
+        return
+    }
+    DllCall("user32\KillTimer", "Ptr", hwnd, "UPtr", resizeTimerId)
+    window.GetClientPos(, , , &height)
+    if window = ResultGui && height != window.ResizeStartHeight && !DllCall("user32\IsZoomed", "Ptr", hwnd)
+        ResultView.ManualHeight := height
+    window.ResizeStartHeight := 0
+    window.LastLayout := 0
+    ApplyWindowResize(window)
+    RedrawGuiWindow(window)
+}
+
+
+ResizeInputWindow(guiObject, width, height)
+{
+    global ActiveInputDialog
+    dialog := ActiveInputDialog
+    if !IsObject(dialog) || dialog.Gui != guiObject
+        return
+
+    dialog.Edit.Move(10, 10, Max(200, width - 20), Max(100, height - 56))
+    dialog.PinButton.Move(10, height - 36)
+    dialog.SubmitButton.GetPos(, , &submitWidth)
+    dialog.CancelButton.GetPos(, , &cancelWidth)
     submitX := width - 18 - submitWidth - cancelWidth
 
-    if IsObject(selectorList)
+    if IsObject(dialog.SelectorList)
     {
-        selectorList.GetPos(, , &selectorWidth)
-        selectorRight := submitX - (IsObject(speedButton) ? 72 : 8)
-        selectorList.Move(selectorRight - selectorWidth)
-        CenterControlVertically(pinButton, selectorList)
+        dialog.SelectorList.GetPos(, , &selectorWidth)
+        selectorRight := submitX - (IsObject(dialog.SpeedButton) ? 72 : 8)
+        dialog.SelectorList.Move(selectorRight - selectorWidth)
+        CenterControlVertically(dialog.PinButton, dialog.SelectorList)
     }
 
-    if IsObject(speedButton)
-        speedButton.Move(submitX - 64, height - 36)
+    if IsObject(dialog.SpeedButton)
+        dialog.SpeedButton.Move(submitX - 64, height - 36)
 
-    submitButton.Move(submitX, height - 36)
-    cancelButton.Move(width - 10 - cancelWidth, height - 36)
-    RedrawGuiWindow(guiObject)
+    dialog.SubmitButton.Move(submitX, height - 36)
+    dialog.CancelButton.Move(width - 10 - cancelWidth, height - 36)
 }
 
 
@@ -3262,7 +3345,7 @@ CreateResultWindow()
     palette := GetAppearancePalette()
     layout := GetTranslationLayout()
     ResultGui := Gui(
-        "+Resize +MinSize440x" . (layout.SourceOnlySpace + 64),
+        "+Resize +0x02000000 +MinSize440x" . (layout.SourceOnlySpace + 64), ; WS_CLIPCHILDREN
         "译读 · 翻译"
     )
     ResultGui.MarginX := 10
@@ -3284,8 +3367,8 @@ CreateResultWindow()
     ResultView := {
         Expanded: true,
         AutoSizing: false,
-        LastWidth: 0,
-        LastMinMax: 0,
+        ManualHeight: 0,
+        Initialized: false,
         SourceMinHeight: 64,
         SourceMaxHeight: 220,
         ResultMinHeight: 64,
@@ -3373,53 +3456,10 @@ CreateResultWindow()
     ResultCloseButton.OnEvent("Click", HideResultWindow)
     ResultGui.OnEvent("Close", HideResultWindow)
     ResultGui.OnEvent("Escape", HideResultWindow)
-    OnMessage(0x0084, HandleTranslationWindowSizing) ; WM_NCHITTEST
-    OnMessage(0x0214, HandleTranslationWindowSizing) ; WM_SIZING
-    ResultGui.OnEvent(
-        "Size",
-        ResizeResultWindow.Bind(
-            ResultEdit,
-            ResultPinButton,
-            ResultSpeakButton,
-            ResultCopyButton,
-            ResultCloseButton
-        )
-    )
+    RegisterWindowResize(ResultGui)
     ApplyAppearanceToExistingWindow(ResultGui)
     ThemeTranslationSelectors()
     UpdateSpeechControls()
-}
-
-
-HandleTranslationWindowSizing(wParam, lParam, message, hwnd)
-{
-    global ResultGui
-    if !IsObject(ResultGui) || hwnd != ResultGui.Hwnd
-        || DllCall("user32\IsZoomed", "Ptr", hwnd)
-        return
-
-    if message = 0x0084
-    {
-        hit := DllCall("user32\DefWindowProcW", "Ptr", hwnd, "UInt", message,
-            "UPtr", wParam, "Ptr", lParam, "Ptr")
-        switch hit
-        {
-            case 12, 15: return 18 ; Top/bottom borders do not resize.
-            case 13, 16: return 10 ; Left corners resize width only.
-            case 14, 17: return 11 ; Right corners resize width only.
-        }
-    }
-    else if message = 0x0214 && lParam
-    {
-        ; Restrict interactive sizing only; content fitting and maximize remain free to change height.
-        currentRect := Buffer(16, 0)
-        if DllCall("user32\GetWindowRect", "Ptr", hwnd, "Ptr", currentRect)
-        {
-            NumPut("Int", NumGet(currentRect, 4, "Int"), lParam, 4)
-            NumPut("Int", NumGet(currentRect, 12, "Int"), lParam, 12)
-            return true
-        }
-    }
 }
 
 
@@ -3696,9 +3736,8 @@ GetTranslationLayout()
 
 FitTranslationWindow(*)
 {
-    global ResultGui, ResultView, ResultEdit, ResultPinButton, ResultStopButton
-    global ResultSpeakButton, ResultCopyButton, ResultCloseButton
-    if !IsObject(ResultGui) || !IsObject(ResultView) || ResultView.AutoSizing
+    global ResultGui, ResultView
+    if !IsObject(ResultGui) || !IsObject(ResultView) || ResultView.AutoSizing || ResultGui.ResizeStartHeight
         return
     SetTimer(FitTranslationWindow, 0)
     ResultView.AutoSizing := true
@@ -3708,12 +3747,10 @@ FitTranslationWindow(*)
         ResultGui.GetClientPos(, , &width, &height)
         if DllCall("user32\IsZoomed", "Ptr", ResultGui.Hwnd)
         {
-            ResizeResultWindow(ResultEdit, ResultPinButton, ResultSpeakButton,
-                ResultCopyButton, ResultCloseButton, ResultGui, 1, width, height)
+            ResizeResultWindow(ResultGui, 1, width, height)
             return
         }
-        width := ResultView.LastWidth = 0 ? 480 : Max(440, width)
-        paneHeights := GetTranslationPaneHeights(width)
+        width := ResultView.Initialized ? Max(440, width) : 480
         layout := GetTranslationLayout()
         if hasResult
         {
@@ -3722,13 +3759,12 @@ FitTranslationWindow(*)
                 + (ResultView.Expanded ? ResultView.SourceMinHeight : 0)
             maximum := fixedSpace + ResultView.ResultMaxHeight
                 + (ResultView.Expanded ? ResultView.SourceMaxHeight : 0)
-            desired := fixedSpace + paneHeights.Result + (ResultView.Expanded ? paneHeights.Source : 0)
         }
         else
         {
-            minimum := ResultView.Expanded ? layout.SourceOnlySpace + ResultView.SourceMinHeight : layout.EmptyCollapsedHeight
-            maximum := ResultView.Expanded ? layout.SourceOnlySpace + ResultView.SourceMaxHeight : layout.EmptyCollapsedHeight
-            desired := ResultView.Expanded ? layout.SourceOnlySpace + paneHeights.Source : layout.EmptyCollapsedHeight
+            fixedSpace := ResultView.Expanded ? layout.SourceOnlySpace : layout.EmptyCollapsedHeight
+            minimum := fixedSpace + (ResultView.Expanded ? ResultView.SourceMinHeight : 0)
+            maximum := fixedSpace + (ResultView.Expanded ? ResultView.SourceMaxHeight : 0)
         }
 
         ; Limit the entire window to the current monitor's usable height as well.
@@ -3743,16 +3779,24 @@ FitTranslationWindow(*)
             frameHeight := Max(0, outerHeight - Round(height * dpi / 96))
             maximum := Min(maximum, Max(minimum, Floor((workHeight - frameHeight - 20) * 96 / Max(96, dpi))))
         }
-        desired := Min(maximum, Max(minimum, desired))
+        if ResultView.ManualHeight
+            desired := Max(minimum, ResultView.ManualHeight)
+        else
+        {
+            paneHeights := GetTranslationPaneHeights(width)
+            desired := fixedSpace + (hasResult ? paneHeights.Result : 0)
+                + (ResultView.Expanded ? paneHeights.Source : 0)
+            desired := Min(maximum, Max(minimum, desired))
+        }
         ResultGui.Opt("+MinSize440x" . minimum)
         visible := DllCall("IsWindowVisible", "Ptr", ResultGui.Hwnd)
-        if height != desired || ResultView.LastWidth = 0
+        if height != desired || !ResultView.Initialized
         {
             ResultGui.Show((visible ? "NA " : "Hide ") . "w" . width . " h" . desired)
         }
         ResultGui.GetClientPos(, , &width, &height)
-        ResizeResultWindow(ResultEdit, ResultPinButton, ResultSpeakButton,
-            ResultCopyButton, ResultCloseButton, ResultGui, 0, width, height)
+        ResultView.Initialized := true
+        ResizeResultWindow(ResultGui, 0, width, height)
         if visible
         {
             GetPhysicalWindowRect(ResultGui.Hwnd, &windowX, &windowY, , &outerHeight)
@@ -5450,21 +5494,9 @@ RedrawGuiWindow(guiObject)
 }
 
 
-ResizeResultWindow(
-    resultEdit,
-    pinButton,
-    speakButton,
-    copyButton,
-    closeButton,
-    guiObject,
-    minMax,
-    width,
-    height
-)
+ResizeResultWindow(guiObject, minMax, width, height)
 {
-    global ResultView
-    if minMax = -1
-        return
+    global ResultView, ResultEdit, ResultPinButton, ResultSpeakButton, ResultCopyButton, ResultCloseButton
 
     ; Keep the language controls together and the service selector at the right edge.
     nextX := 10
@@ -5486,10 +5518,11 @@ ResizeResultWindow(
         control.Move(nextX, 46)
         nextX -= 8
     }
-    maximized := minMax = 1
+    fillHeight := minMax = 1 || ResultView.ManualHeight
+        || (guiObject.ResizeStartHeight && height != guiObject.ResizeStartHeight)
     hasResult := UpdateTranslationResultVisibility()
     layout := GetTranslationLayout()
-    if maximized
+    if fillHeight
         sourceHeight := Max(ResultView.SourceMinHeight,
             hasResult ? Floor((height - layout.ExpandedResultSpace) / 2) : height - layout.SourceOnlySpace)
     else
@@ -5504,27 +5537,20 @@ ResizeResultWindow(
     if hasResult
     {
         ResultView.ResultLabel.Move(10, labelY)
-        speakButton.Move(44, labelY)
-        copyButton.GetPos(, , &copyWidth)
-        copyButton.Move(width - 10 - copyWidth, labelY)
+        ResultSpeakButton.Move(44, labelY)
+        ResultCopyButton.GetPos(, , &copyWidth)
+        ResultCopyButton.Move(width - 10 - copyWidth, labelY)
         resultY := labelY + layout.ResultOffset
         resultHeight := Max(ResultView.ResultMinHeight, height - 46 - resultY)
-        if !maximized
+        if !fillHeight
             resultHeight := Min(ResultView.ResultMaxHeight, resultHeight)
-        resultEdit.Move(10, resultY, width - 20, resultHeight)
+        ResultEdit.Move(10, resultY, width - 20, resultHeight)
     }
-    pinButton.Move(10, height - 36)
+    ResultPinButton.Move(10, height - 36)
     nextX := width - 10
-    closeButton.GetPos(, , &controlWidth)
-    closeButton.Move(nextX - controlWidth, height - 36)
+    ResultCloseButton.GetPos(, , &controlWidth)
+    ResultCloseButton.Move(nextX - controlWidth, height - 36)
     UpdateTranslationStopButton()
-    widthChanged := ResultView.LastWidth != width
-    modeChanged := ResultView.LastMinMax != minMax
-    ResultView.LastWidth := width
-    ResultView.LastMinMax := minMax
-    if widthChanged || modeChanged
-        QueueTranslationWindowFit()
-    RedrawGuiWindow(guiObject)
 }
 
 
