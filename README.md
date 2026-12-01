@@ -77,6 +77,8 @@ cd yidu
 powershell -NoProfile -ExecutionPolicy Bypass -File .\packaging\msix\build-msix.ps1
 ```
 
+x64 MSIX 只包含一份 Sciter 运行库。要运行从包内 `source` 目录提取的源码，请将包根目录的 `ui\runtime\x64\sciter.dll` 复制到提取目录中的相同位置，并使用 64 位 AutoHotkey v2。
+
 脚本会从 `YiDu.ahk` 的 Ahk2Exe 指令读取版本，编译主程序和开机启动任务组件，并在 `release` 目录生成经过开发证书签名的 `.msix` 与对应 `.cer`。MSIX 图标仅在缺失，或原图 `assets/yidu-icon.png`、生成脚本比输出图片更新时重新生成；需要强制更新时可运行 `.\packaging\msix\generate-assets.ps1 -Force`。首次旁加载可运行：
 
 ```powershell

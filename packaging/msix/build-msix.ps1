@@ -153,9 +153,14 @@ Copy-Item -LiteralPath (Join-Path $root 'ui\runtime\x64\sciter.dll') -Destinatio
 # Include the corresponding application and LGPL helper sources for modification/recompilation.
 $sourceLayout = Join-Path $layoutPath 'source'
 New-Item -ItemType Directory -Force -Path $sourceLayout | Out-Null
-foreach ($sourceFile in @('YiDu.ahk', 'YiDu.ico', 'README.md', 'LICENSE', 'speech', 'screen', 'settings', 'ui', 'third-party')) {
+foreach ($sourceFile in @('YiDu.ahk', 'YiDu.ico', 'README.md', 'LICENSE', 'speech', 'screen', 'settings', 'third-party')) {
     Copy-Item -LiteralPath (Join-Path $root $sourceFile) -Destination $sourceLayout -Recurse -Force
 }
+# The package already supplies the x64 runtime; only copy UI sources here.
+$sourceUiLayout = New-Item -ItemType Directory -Path (Join-Path $sourceLayout 'ui')
+Get-ChildItem -LiteralPath (Join-Path $root 'ui') |
+    Where-Object Name -ne 'runtime' |
+    Copy-Item -Destination $sourceUiLayout -Recurse -Force
 
 $startupHelperPath = Join-Path $layoutPath 'tools\YiDuStartupTask.exe'
 & (Join-Path $PSScriptRoot 'build-startup-helper.ps1') -OutputPath $startupHelperPath
