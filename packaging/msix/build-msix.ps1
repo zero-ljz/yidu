@@ -83,15 +83,13 @@ if ($Mode -eq 'Store') {
 
 $extension = if ($Mode -eq 'Portable') { '.zip' } else { '.msix' }
 if (-not $OutputPath) {
-    $displayVersion = ([version]$Version).ToString(3)
-    if ($Mode -eq 'Store') {
-        $OutputPath = Join-Path $root "release\YiDu-$Version-x64-store.msix"
-    }
-    elseif ($Mode -eq 'Portable') {
-        $OutputPath = Join-Path $root "release\YiDu-$displayVersion-portable-x64.zip"
+    if ($Mode -eq 'Portable') {
+        $displayVersion = ([version]$Version).ToString(3)
+        $OutputPath = Join-Path $root "release\YiDu-$displayVersion-x64-portable.zip"
     }
     else {
-        $OutputPath = Join-Path $root "release\YiDu-$displayVersion-MSIX-x64.msix"
+        $packageType = $Mode.ToLowerInvariant()
+        $OutputPath = Join-Path $root "release\YiDu-$Version-x64-$packageType.msix"
     }
 }
 elseif (-not [IO.Path]::IsPathRooted($OutputPath)) {

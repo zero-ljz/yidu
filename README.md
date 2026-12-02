@@ -77,7 +77,7 @@ cd yidu
 
 ## 构建 Windows x64 发布包
 
-安装 AutoHotkey v2 和 Ahk2Exe 后，运行以下命令即可在 `release` 目录生成便携 ZIP。解压后运行 `YiDu.exe`。
+安装 AutoHotkey v2 和 Ahk2Exe 后，运行以下命令即可在 `release` 目录生成便携 ZIP，例如 `YiDu-1.6.0-x64-portable.zip`。解压后运行 `YiDu.exe`。
 
 ```powershell
 .\packaging\msix\build-msix.ps1 -Mode Portable
@@ -93,7 +93,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\packaging\msix\build-msix.
 
 ```powershell
 .\packaging\msix\install-development-msix.ps1 `
-  -PackagePath .\release\YiDu-1.6.0-MSIX-x64.msix
+  -PackagePath .\release\YiDu-1.6.0.0-x64-sideload.msix
 ```
 
 安装脚本会请求管理员权限，将开发证书导入本机信任区并安装包。正式提交 Microsoft Store 时，脚本会自动使用 Partner Center 分配给译读的包标识和发布者，并生成不带开发签名的商店包：
