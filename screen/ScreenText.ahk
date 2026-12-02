@@ -292,7 +292,7 @@ FitScreenTextWindow(window, point := unset, center := false) {
             y := Max(top, Min(y, bottom - height))
         }
         if !DllCall("SetWindowPos", "Ptr", window.Hwnd, "Ptr", 0, "Int", x, "Int", y,
-            "Int", width, "Int", height, "UInt", 0x14) ; SWP_NOZORDER | SWP_NOACTIVATE
+            "Int", width, "Int", height, "UInt", 0x114) ; SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOCOPYBITS
             throw OSError()
     } finally {
         if previousDpi

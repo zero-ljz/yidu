@@ -65,22 +65,22 @@ class Sciter {
 
     static FrameProc(hwnd, msg, wp, lp, id, view) {
         if msg = 0x0005 && wp != 1 { ; WM_SIZE, including inside the system's modal sizing loop
-            this.SizeView(hwnd, view, wp = 2) ; SIZE_MAXIMIZED
+            this.SizeView(hwnd, view)
         } else if msg = 0x0082
             DllCall("comctl32\RemoveWindowSubclass", "Ptr", hwnd, "Ptr", this.SizeProc, "UPtr", id)
         return DllCall("comctl32\DefSubclassProc", "Ptr", hwnd, "UInt", msg, "UPtr", wp, "Ptr", lp, "Ptr")
     }
 
-    static SizeView(hwnd, view, refresh := false) {
+    static SizeView(hwnd, view) {
         frame := Buffer(16), child := Buffer(16)
         if !DllCall("GetClientRect", "Ptr", hwnd, "Ptr", frame)
             || !DllCall("GetClientRect", "Ptr", view, "Ptr", child)
             return
         width := NumGet(frame, 8, "Int"), height := NumGet(frame, 12, "Int")
         if width != NumGet(child, 8, "Int") || height != NumGet(child, 12, "Int")
-            DllCall("MoveWindow", "Ptr", view, "Int", 0, "Int", 0, "Int", width, "Int", height, "Int", !refresh)
-        if refresh {
-            ; Commit the new layout before painting so maximize presents the full client area.
+            DllCall("MoveWindow", "Ptr", view, "Int", 0, "Int", 0, "Int", width, "Int", height, "Int", false)
+        if DllCall("IsWindowVisible", "Ptr", hwnd) && !DllCall("IsIconic", "Ptr", hwnd) {
+            ; Paint the resized view only after Sciter has laid out the new client area.
             DllCall(this.Fn(19), "Ptr", view) ; SciterUpdateWindow
             DllCall("RedrawWindow", "Ptr", view, "Ptr", 0, "Ptr", 0, "UInt", 0x101) ; RDW_INVALIDATE | RDW_UPDATENOW
         }
@@ -200,7 +200,13 @@ class SciterWindow extends Gui {
         return false
     }
 
-    RefreshView() => Sciter.SizeView(this.Hwnd, this.View, true)
+    Show(options := "") {
+        super.Show(options)
+        ; A view sized while hidden may be shown without another WM_SIZE.
+        this.RefreshView()
+    }
+
+    RefreshView() => Sciter.SizeView(this.Hwnd, this.View)
 
     ; Pass all application text as length-delimited VALUEs, including clipboard and network text.
     Call(method, args*) {

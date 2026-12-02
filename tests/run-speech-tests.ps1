@@ -20,7 +20,7 @@ try {
     $settings = Get-SourceBlock 'global CONFIG :=' 'global IS_PACKAGED :='
     $menuGlobals = Get-SourceBlock 'global SettingsDialog :=' 'global SpeechAudioPath :='
     $globals = Get-SourceBlock 'global SpeechAudioPath :=' 'LoadConfig()'
-    $speech = Get-SourceBlock "`nStartEdgeSpeech(" "`nCleanupSpeech(*)`n"
+    $speech = Get-SourceBlock "`nStartEdgeSpeech(" "`nEnsureSpeechWorker(*)`n"
     $speech = $speech.Replace('TrayTip(', 'TestTrayTip(')
     $worker = Get-SourceBlock "`nBuildEdgeSpeechWorkerPowerShell(" "`nGetEffectiveColorTheme()`n"
     $tray = Get-SourceBlock "`nSetupTrayMenu()`n{`n" "`nShowAboutDialog(*)`n"
@@ -80,6 +80,9 @@ try {
 
     & $AutoHotkeyPath /ErrorStdOut /iLib (Join-Path $testDirectory 'includes.txt') (Join-Path $PSScriptRoot '..\YiDu.ahk') | Write-Output
     if ($LASTEXITCODE -ne 0) { throw 'AutoHotkey source validation failed.' }
+    $exitErrors = & $AutoHotkeyPath /ErrorStdOut $testPath $testDirectory --test-exit | Out-String
+    if ($LASTEXITCODE -ne 0 -or $exitErrors.Trim()) { throw "Window shutdown failed. $exitErrors" }
+    Write-Output 'PASS: exiting with the translation window open'
     & $AutoHotkeyPath /ErrorStdOut $testPath $testDirectory | Write-Output
     if ($LASTEXITCODE -ne 0) { throw 'Speech tests failed.' }
 

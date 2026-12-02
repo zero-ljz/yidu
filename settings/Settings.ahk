@@ -52,8 +52,7 @@ ShowSettings(page := 1, *)
     SettingsDialog := dialog
     try {
         SetConfiguredHotkeysEnabled(false)
-        OnMessage(0x0006, HandleSettingsActivation)
-        OnMessage(0x0100, HandleSettingsPageKeyDown)
+        MonitorSettingsWindow(true)
         SelectSettingsPage(dialog, page)
         ApplyWindowAppearance(window)
         window.Show("w460 h400")
@@ -128,14 +127,19 @@ CloseSettings(dialog, *)
     if !IsObject(SettingsDialog) || SettingsDialog != dialog
         return
     StopHotkeyRecording(dialog)
-    OnMessage(0x0006, HandleSettingsActivation, 0)
-    OnMessage(0x0100, HandleSettingsPageKeyDown, 0)
+    MonitorSettingsWindow(false)
     SettingsDialog := 0
     try dialog.Gui.Destroy()
     SetConfiguredHotkeysEnabled(true)
     ApplyAppearanceToOpenWindows()
 }
 
+
+MonitorSettingsWindow(enabled)
+{
+    OnMessage(0x0006, HandleSettingsActivation, enabled)
+    OnMessage(0x0100, HandleSettingsPageKeyDown, enabled)
+}
 
 HandleSettingsActivation(wParam, lParam, message, hwnd)
 {

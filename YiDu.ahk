@@ -133,12 +133,8 @@ SetApplicationIcon()
 EnsureConfiguredElevation()
 ReplacePreviousInstance()
 RegisterConfiguredHotkeys()
-OnMessage(0x0100, HandleInputKeyDown)
-OnMessage(0x0214, HandleResultSizing)
-OnMessage(0x0232, HandleResultSizing)
-OnMessage(0x0006, HandleWindowActivation)
-OnMessage(0x001A, HandleSystemSettingChange)
-OnExit(CleanupSpeech)
+MonitorApplicationWindows(true)
+OnExit(ShutdownApplication)
 SetupTrayMenu()
 if CONFIG.OnlineServicesConsent
     SetTimer(EnsureSpeechWorker, -1)
@@ -1486,6 +1482,15 @@ IsInputComposing(hwnd)
 
 
 
+
+MonitorApplicationWindows(enabled)
+{
+    OnMessage(0x0100, HandleInputKeyDown, enabled)
+    OnMessage(0x0214, HandleResultSizing, enabled)
+    OnMessage(0x0232, HandleResultSizing, enabled)
+    OnMessage(0x0006, HandleWindowActivation, enabled)
+    OnMessage(0x001A, HandleSystemSettingChange, enabled)
+}
 
 HandleWindowActivation(wParam, lParam, message, hwnd)
 {
@@ -3334,10 +3339,17 @@ StopSpeech(*)
 }
 
 
-CleanupSpeech(*)
+ShutdownApplication(*)
 {
-    StopSpeech()
-    StopSpeechWorker()
+    global SettingsDialog
+    ; Destroying active windows can send WM_ACTIVATE after AHK releases GUI globals.
+    MonitorApplicationWindows(false)
+    if IsObject(SettingsDialog) {
+        MonitorSettingsWindow(false)
+        StopHotkeyRecording(SettingsDialog)
+    }
+    try StopSpeech()
+    finally StopSpeechWorker()
 }
 
 

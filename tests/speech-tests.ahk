@@ -56,6 +56,16 @@ if A_Args[1] = "--screen-text-target" {
     return
 }
 
+if A_Args.Length > 1 && A_Args[2] = "--test-exit" {
+    ; An error during global teardown can still leave ExitApp with a zero exit code.
+    OnError((err, *) => (FileAppend(err.Message " " err.Stack Chr(10), "*"), -1))
+    MonitorApplicationWindows(true)
+    OnExit(ShutdownApplication)
+    CreateResultWindow()
+    ResultGui.Show()
+    ExitApp()
+}
+
 OnError((err, *) => (FileAppend("FAIL: " err.Message " " err.Stack Chr(10), "*"), ExitApp(1)))
 DetectHiddenWindows(true)
 
@@ -76,6 +86,7 @@ try
             TestDirectory . "\worker.ps1", "UTF-8")
         ExitApp(0)
     }
+    TestWindowPainting()
     TestSettingsPersistence()
     FileAppend("PASS: unified settings, drafts, persistence, rollback, consent and packaged window`n", "*")
     TestHotkeySettings()
@@ -553,6 +564,7 @@ TestScreenTextWindowLayout()
         bottomRight := ((bottom - 1) << 32) | ((right - 1) & 0xffffffff)
         short := {Text: "短句", ReadFullText: 0}
         ShowScreenText(short, topLeft)
+        ObserveFooterPaint(ScreenTextGui)
         GetPhysicalWindowRect(ScreenTextGui.Hwnd, &x, &y, &shortWidth, &shortHeight)
         gap := Round(12 * A_ScreenDPI / 96)
         Assert(x = left + gap && y = top + gap, "New capture opens beside the capture point")
@@ -560,7 +572,7 @@ TestScreenTextWindowLayout()
         sentence := "Some real life applications that use Sciter core engine for their UI – HTML/CSS under the hood."
         for sample in [sentence, sentence " " sentence, sentence "`n"] {
             ShowScreenText({Text: sample, ReadFullText: 0}, topLeft)
-            ScreenTextGui.RefreshView()
+            AssertFooterPainted(ScreenTextGui, "Capture paints the fitted window immediately")
             expr := "String((el => el.clientHeight - el.scrollHeight)(document.$('#text')))"
             result := Buffer(16, 0)
             try {
@@ -577,6 +589,7 @@ TestScreenTextWindowLayout()
 
         longText := RepeatText("abcdefgh", 1200)
         ShowScreenText({Text: longText, ReadFullText: 0}, bottomRight)
+        AssertFooterPainted(ScreenTextGui, "Long capture paints the enlarged window immediately")
         GetPhysicalWindowRect(ScreenTextGui.Hwnd, &x, &y, &width, &height)
         Assert(x >= left && y >= top && x + width = right - 1 - gap && y + height = bottom - 1 - gap,
             "Repeat capture near the bottom right flips both axes inside the work area")
@@ -585,6 +598,7 @@ TestScreenTextWindowLayout()
 
         ShowResultAtMouse := false
         ShowScreenText(short, topLeft)
+        AssertFooterPainted(ScreenTextGui, "Short capture paints the smaller window immediately")
         GetPhysicalWindowRect(ScreenTextGui.Hwnd, &newX, &newY, &width, &height)
         Assert(newX = x && newY = y && width = shortWidth && height = shortHeight,
             "With mouse placement off, a shorter capture shrinks in place")
@@ -1330,7 +1344,36 @@ TestResultSpeechControls()
     }
 }
 
-TestFirstTranslationMaximize(window)
+TestWindowPainting()
+{
+    for page in ["screen-text", "translation", "speech", "settings", "privacy", "about"] {
+        resizable := page = "screen-text" || page = "translation" || page = "speech"
+        window := SciterWindow(page, resizable ? "+Resize" : "-MaximizeBox -MinimizeBox", "YiDu paint test")
+        try {
+            ObserveFooterPaint(window)
+            window.Show("Hide w480 h260")
+            ; Reproduce the reported state: the frame grew while the embedded view kept its old size.
+            DllCall("MoveWindow", "Ptr", window.View, "Int", 0, "Int", 0, "Int", 320, "Int", 120, "Int", false)
+            window.Show()
+            AssertFooterPainted(window, page " first show")
+            if resizable {
+                ; Check before the next message-loop paint or any AutoHotkey window delay.
+                for size in [[680, 460], [540, 310]] {
+                    DllCall("SetWindowPos", "Ptr", window.Hwnd, "Ptr", 0, "Int", 0, "Int", 0,
+                        "Int", size[1] * A_ScreenDPI // 96, "Int", size[2] * A_ScreenDPI // 96, "UInt", 0x16)
+                    AssertFooterPainted(window, page " resize")
+                }
+                DllCall("ShowWindow", "Ptr", window.Hwnd, "Int", 3) ; SW_MAXIMIZE
+                AssertFooterPainted(window, page " maximize")
+                DllCall("ShowWindow", "Ptr", window.Hwnd, "Int", 9) ; SW_RESTORE
+                AssertFooterPainted(window, page " restore")
+            }
+        } finally window.Destroy()
+    }
+    FileAppend("PASS: all six windows paint at their current client size`n", "*")
+}
+
+ObserveFooterPaint(window)
 {
     ; Read the last painted footer bounds without forcing Sciter to lay out or repaint.
     script := "
@@ -1344,9 +1387,22 @@ TestFirstTranslationMaximize(window)
     )"
     result := Buffer(16, 0)
     try Assert(DllCall(Sciter.Fn(18), "Ptr", window.View, "Str", script, "UInt", StrLen(script), "Ptr", result),
-        "Observe translation footer paint")
+        "Observe footer paint")
     finally DllCall(Sciter.Fn(130), "Ptr", result)
+}
 
+AssertFooterPainted(window, scenario)
+{
+    rect := Buffer(16)
+    DllCall("GetClientRect", "Ptr", window.Hwnd, "Ptr", rect)
+    expected := NumGet(rect, 8, "Int") "," NumGet(rect, 12, "Int")
+    painted := window.Call("paintedFooterBounds")
+    Assert(painted = expected, scenario " (painted [" painted "], expected [" expected "])")
+}
+
+TestFirstTranslationMaximize(window)
+{
+    ObserveFooterPaint(window)
     GetPhysicalWindowRect(window.Hwnd, &startX, &startY)
     other := Gui(, "Translation focus test")
     try {
@@ -1358,11 +1414,8 @@ TestFirstTranslationMaximize(window)
         monitor := DllCall("MonitorFromWindow", "Ptr", window.Hwnd, "UInt", 2, "Ptr")
         ; The system command returns synchronously, without WinMaximize's post-command delay.
         DllCall("SendMessageW", "Ptr", window.Hwnd, "UInt", 0x0112, "UPtr", 0xF030, "Ptr", 0, "Ptr")
-        rect := Buffer(16)
-        DllCall("GetClientRect", "Ptr", window.Hwnd, "Ptr", rect)
-        expected := NumGet(rect, 8, "Int") "," NumGet(rect, 12, "Int")
-        Assert(DllCall("IsZoomed", "Ptr", window.Hwnd) && window.Call("paintedFooterBounds") = expected,
-            "First maximize paints the footer at the new bottom-right corner")
+        Assert(DllCall("IsZoomed", "Ptr", window.Hwnd), "Translation window maximizes")
+        AssertFooterPainted(window, "First maximize paints the footer at the new bottom-right corner")
         other.Show("w160 h80")
         Assert(WinWaitActive(other, , 2), "Another window takes focus")
         CloseInactiveResultWindow(window.Hwnd)
