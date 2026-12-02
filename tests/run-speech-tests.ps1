@@ -36,7 +36,7 @@ try {
     $inputFunctions = $inputFunctions.Replace('A_Clipboard', 'TestInputClipboard')
     $inputFunctions = $inputFunctions.Replace('ActiveInputDialog, InputDrafts', 'ActiveInputDialog, InputDrafts, TestInputClipboard')
     $inputFunctions = $inputFunctions.Replace('WinWaitClose("ahk_id " . inputGui.Hwnd)',
-        'SetTimer(InspectTestInput.Bind(selectorType), -1)' + "`n    " + 'WinWaitClose("ahk_id " . inputGui.Hwnd)')
+        'SetTimer(InspectTestInput, -1)' + "`n    " + 'WinWaitClose("ahk_id " . inputGui.Hwnd)')
     $inputEvents = Get-SourceBlock "`nToggleInputPinned(" "`nGetTranslationTargetLanguage("
     $inputEvents = $inputEvents.Replace('TrayTip(', 'TestTrayTip(')
     $translationEntry = Get-SourceBlock "`nTranslateFromTray(*)`n" "`nSpeakFromHotkey(*)`n"
@@ -56,9 +56,7 @@ try {
     $resultCommands = Get-SourceBlock "`nCopyCurrentTranslation(*)`n" "`nStartEdgeSpeech("
 
     $windowRect = Get-SourceBlock "`nGetPhysicalWindowRect(" "`nMoveWindowPhysical("
-    $appearance = Get-SourceBlock "`nGetEffectiveColorTheme()`n" "`nApplyAppearanceToOpenWindows()`n"
-    $appearanceUpdate = (Get-SourceBlock "`nApplyAppearanceToOpenWindows()`n" "`nclass JsonParser").Replace(
-        'ApplyAppearanceToOpenWindows()', 'RenderAppearanceToOpenWindows()')
+    $appearance = Get-SourceBlock "`nGetEffectiveColorTheme()`n" "`nclass JsonParser"
     $settingsModule = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '..\settings\Settings.ahk')).Replace("`r`n", "`n")
     $restartStart = $settingsModule.IndexOf("`nOfferSettingsRestart(runAsAdmin)`n{")
     $restartEnd = $settingsModule.IndexOf("`nWriteSettingsConfig(settings)", $restartStart)
@@ -78,7 +76,7 @@ try {
         $resultPositionAction + $privacyActions + $startup + $inputFunctions +
         $inputEvents + $translationEntry + $speakText + $translationLanguages + $translationRequests + $jsonParser + $translationStart + $translationEvents + $hideResult +
         $resultCreate + $resultDisplay + $resultCommands +
-        $windowRect + $appearance + $appearanceUpdate, [Text.UTF8Encoding]::new($true))
+        $windowRect + $appearance, [Text.UTF8Encoding]::new($true))
 
     & $AutoHotkeyPath /ErrorStdOut /iLib (Join-Path $testDirectory 'includes.txt') (Join-Path $PSScriptRoot '..\YiDu.ahk') | Write-Output
     if ($LASTEXITCODE -ne 0) { throw 'AutoHotkey source validation failed.' }
