@@ -3,11 +3,11 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="译读是一款轻量的 Windows 划词翻译与在线朗读工具。选中文字，按下快捷键，即刻翻译或朗读。">
+  <meta name="description" content="在 Windows 上用快捷键翻译或朗读选中的文字，也可用 Ctrl + 鼠标中键离线读取控件文字。支持六种免密钥翻译服务和多种朗读音色。">
   <meta name="theme-color" content="#1b2024">
   <meta property="og:type" content="website">
-  <meta property="og:title" content="译读 - Windows 划词翻译与在线朗读工具">
-  <meta property="og:description" content="划词即译，选文即读。免费、开源，无需 API Key。">
+  <meta property="og:title" content="译读 - Windows 划词翻译、在线朗读与屏幕取字工具">
+  <meta property="og:description" content="用快捷键翻译或朗读选中的文字，也可在鼠标旁离线查看和复制控件文字。">
   <meta property="og:url" content="https://yidu.iapp.run/">
   <meta property="og:image" content="https://yidu.iapp.run/assets/yidu-icon.png">
   <link rel="canonical" href="https://yidu.iapp.run/">
@@ -15,7 +15,7 @@
   <link rel="stylesheet" href="styles.css">
   <script defer src="https://unpkg.com/lucide@0.468.0/dist/umd/lucide.min.js"></script>
   <script defer src="site.js"></script>
-  <title>译读 - Windows 划词翻译与在线朗读工具</title>
+  <title>译读 - Windows 划词翻译、在线朗读与屏幕取字工具</title>
 </head>
 <body>
   <a class="skip-link" href="#main">跳到主要内容</a>
@@ -51,8 +51,8 @@
         <div class="hero-copy">
           <p class="product-meta"><span></span>免费开源 · Windows</p>
           <h1>译读</h1>
-          <p class="hero-tagline">划词即译，选文即读。</p>
-          <p class="hero-description">一款轻量的 Windows 划词翻译与在线朗读工具。无需切换窗口，也无需申请 API Key。</p>
+          <p class="hero-tagline">划词翻译、在线朗读与屏幕取字</p>
+          <p class="hero-description">选中一段文字，用快捷键查看译文或听朗读。遇到难以选中的按钮或标签，把鼠标移上去，也能在本机读取和复制文字。</p>
 
           <div class="hero-actions">
             <a class="button button-primary microsoft-store-link" href="ms-windows-store://pdp/?productid=9MTM3STZL8L1" data-web-fallback="https://apps.microsoft.com/detail/9MTM3STZL8L1">
@@ -81,8 +81,8 @@
             <kbd>Ctrl</kbd><b>+</b><kbd>F2</kbd>
           </div>
           <div>
-            <span>配置</span>
-            <strong>托盘右键菜单</strong>
+            <span>屏幕取字</span>
+            <kbd>Ctrl</kbd><b>+</b><kbd>鼠标中键</kbd>
           </div>
         </div>
       </div>
@@ -91,40 +91,45 @@
     <section id="features" class="features section-dark">
       <div class="container">
         <div class="section-heading">
-          <p>核心功能</p>
-          <h2>少一步切换，多一点专注</h2>
+          <h2>核心功能</h2>
         </div>
 
         <div class="feature-grid">
           <article>
-            <i data-lucide="languages" aria-hidden="true"></i>
-            <h3>中英互译</h3>
-            <p>自动识别文本语言，长文本自动分段，并在请求不稳定时重试。</p>
+            <a class="feature-screenshot" href="assets/translation.png" aria-label="查看划词翻译大图">
+              <img src="assets/translation.png" width="1152" height="864" loading="lazy" alt="翻译窗口上下对照显示英文原文和中文译文">
+            </a>
+            <h3>划词翻译</h3>
+            <p>默认自动中英互译，也可手动选择八种语言。展开原文即可对照译文、编辑或朗读。切换语言或翻译服务后，当前原文会自动重译。</p>
           </article>
           <article>
-            <i data-lucide="volume-2" aria-hidden="true"></i>
+            <a class="feature-screenshot" href="assets/speech.png" aria-label="查看在线朗读大图">
+              <img src="assets/speech.png" width="1152" height="864" loading="lazy" alt="深色朗读窗口选用了晓晓音色和 1.25 倍语速">
+            </a>
             <h3>在线朗读</h3>
-            <p>提供普通话、方言、粤语、台湾腔及英语等多种在线音色，支持 0.75×、1×、1.25×、1.5× 和 2× 倍速。</p>
+            <p>选择普通话、粤语、其他方言、台湾腔或英语音色。语速下拉框提供 0.75×、1×、1.25×、1.5× 和 2× 五档，修改后对下一次朗读生效。</p>
+          </article>
+          <article>
+            <a class="feature-screenshot" href="assets/screen-text.png" aria-label="查看屏幕取字大图">
+              <img src="assets/screen-text.png" width="1152" height="864" loading="lazy" alt="屏幕取字窗口显示鼠标所指的笔记原句，并提供查看全文和复制全部按钮">
+            </a>
+            <h3>屏幕取字</h3>
+            <p>离线读取按钮、标签和输入框提供的文字。在支持按行读取的文档中，先显示鼠标所在行，点“查看全文”即可展开。可以复制结果，也可选中一段翻译或朗读。</p>
           </article>
           <article>
             <i data-lucide="mouse-pointer-2" aria-hidden="true"></i>
-            <h3>就近浮窗</h3>
-            <p>结果显示在鼠标附近，支持编辑译文、朗读原文与译文、复制、置顶与自由拖动。</p>
+            <h3>鼠标旁的结果窗口</h3>
+            <p>翻译和取字结果默认在鼠标旁弹出，取字窗口随内容调整大小。在“设置 → 常规”可调整弹出位置、深浅主题和窗口半透明效果。Windows 11 默认使用云母背景。</p>
           </article>
           <article>
             <i data-lucide="list-music" aria-hidden="true"></i>
             <h3>连续朗读</h3>
-            <p>长文本优先按句末或换行分段，首段合成完成即播放，并提前合成下一段。</p>
-          </article>
-          <article>
-            <i data-lucide="pause" aria-hidden="true"></i>
-            <h3>暂停与继续</h3>
-            <p>暂停后从原位置继续朗读，输入窗口、翻译结果窗口与托盘同步播放状态，也可随时停止。</p>
+            <p>长文本按句末或换行分段，首段合成后即开始播放。收起窗口也能继续听，可从托盘暂停、继续或停止。</p>
           </article>
           <article>
             <i data-lucide="file-text" aria-hidden="true"></i>
             <h3>输入草稿</h3>
-            <p>输入窗口失焦收起后保留草稿与光标位置，本次运行中重新打开可继续编辑。</p>
+            <p>翻译窗口收起后会保留原文和译文，朗读窗口会保留草稿和光标位置。两种窗口都可钉住，切换应用时也能继续对照文字。</p>
           </article>
         </div>
       </div>
@@ -133,29 +138,32 @@
     <section id="shortcuts" class="shortcuts-section">
       <div class="container shortcuts-layout">
         <div class="section-heading section-heading-dark">
-          <p>使用方式</p>
-          <h2>选中文字，按下快捷键</h2>
-          <span>没有选中文字时，译读会打开输入窗口。快捷键和显示位置均可调整。</span>
-          <span>翻译原文输入框中，Enter 换行，Ctrl + Enter 翻译。</span>
-          <span>朗读提交后输入窗口保持打开，文本仍可编辑；关闭或失焦收起窗口时，后台朗读继续。修改文本、音色和语速对下一次朗读生效。</span>
+          <h2>默认快捷键</h2>
+          <span>翻译和朗读可直接处理选中的文字。没有选区时，会打开输入窗口。屏幕取字只需把鼠标指向目标控件。</span>
+          <span>右键点击托盘里的译读图标，在“设置 → 快捷键”中可修改这三组快捷键。屏幕取字也支持自定义鼠标组合。</span>
         </div>
 
         <div class="shortcut-list">
           <div class="shortcut-row">
-            <span class="shortcut-number">01</span>
             <div>
               <strong>翻译选中的文本</strong>
-              <span>自动选择中文或英文作为目标语言</span>
+              <span>在原文框内按 Enter 换行，按 Ctrl + Enter 翻译</span>
             </div>
             <div class="key-group"><kbd>Ctrl</kbd><b>+</b><kbd>F1</kbd></div>
           </div>
           <div class="shortcut-row">
-            <span class="shortcut-number">02</span>
             <div>
               <strong>朗读选中的文本</strong>
-              <span>在窗口选择音色，点击倍速按钮直接选择速度，并记住上次选择</span>
+              <span>使用上次选择的音色和语速朗读</span>
             </div>
             <div class="key-group"><kbd>Ctrl</kbd><b>+</b><kbd>F2</kbd></div>
+          </div>
+          <div class="shortcut-row">
+            <div>
+              <strong>读取鼠标所指的文字</strong>
+              <span>指向控件，按住 Ctrl 并点击鼠标中键</span>
+            </div>
+            <div class="key-group"><kbd>Ctrl</kbd><b>+</b><kbd>鼠标中键</kbd></div>
           </div>
         </div>
       </div>
@@ -186,7 +194,7 @@
         <div>
           <i data-lucide="shield-check" aria-hidden="true"></i>
           <h2>网络与隐私</h2>
-          <p>腾讯、有道、谷歌、必应、MyMemory 和 UApiPro 均支持免密钥翻译。译读将翻译文本发给所选服务，朗读使用 Microsoft Edge 在线语音服务。请勿提交不适合上传到第三方服务的敏感文本。</p>
+          <p>屏幕取字和复制在本机完成。启用在线服务后，翻译文本会发给你选择的腾讯、有道、谷歌、必应、MyMemory 或 UApiPro，均无需申请密钥。朗读文本会发给 Microsoft Edge 在线语音服务。</p>
           <a class="inline-link" href="privacy.html">
             查看完整隐私政策
             <i data-lucide="arrow-right" aria-hidden="true"></i>

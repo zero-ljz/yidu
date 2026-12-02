@@ -300,8 +300,8 @@ a {
   bottom: 0;
   left: 0;
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  width: min(670px, 64%);
+  grid-template-columns: repeat(3, auto);
+  width: max-content;
   border-top: 1px solid #cbd1d4;
 }
 
@@ -321,10 +321,6 @@ a {
   margin-right: 16px;
   color: var(--muted);
   font-size: 13px;
-}
-
-.shortcut-summary strong {
-  font-size: 14px;
 }
 
 kbd {
@@ -363,7 +359,6 @@ kbd {
   max-width: 620px;
 }
 
-.section-heading > p,
 .download-label {
   margin: 0 0 10px;
   color: var(--teal-bright);
@@ -399,6 +394,18 @@ kbd {
   border-color: var(--coral);
 }
 
+.feature-screenshot {
+  display: block;
+  overflow: hidden;
+  border-radius: 6px;
+  cursor: zoom-in;
+}
+
+.feature-screenshot img {
+  width: 100%;
+  height: auto;
+}
+
 .feature-grid > article > svg {
   width: 30px;
   height: 30px;
@@ -428,10 +435,6 @@ kbd {
   align-items: start;
 }
 
-.section-heading-dark > p {
-  color: var(--coral);
-}
-
 .section-heading-dark span {
   display: block;
   margin-top: 20px;
@@ -445,16 +448,11 @@ kbd {
 
 .shortcut-row {
   display: grid;
-  grid-template-columns: 48px minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) auto;
   gap: 20px;
   align-items: center;
   min-height: 108px;
   border-bottom: 1px solid var(--line);
-}
-
-.shortcut-number {
-  color: var(--teal);
-  font: 700 13px/1 Inter, system-ui, sans-serif;
 }
 
 .shortcut-row strong,
@@ -849,10 +847,6 @@ kbd {
     width: 64%;
   }
 
-  .shortcut-summary {
-    width: 78%;
-  }
-
   .shortcuts-layout {
     grid-template-columns: 1fr;
     gap: 48px;
@@ -926,7 +920,7 @@ kbd {
 
   .hero-copy {
     width: 100%;
-    padding-bottom: 138px;
+    padding-bottom: 32px;
   }
 
   .hero h1 {
@@ -946,25 +940,20 @@ kbd {
   }
 
   .shortcut-summary {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    position: static;
+    grid-template-columns: 1fr;
     width: 100%;
   }
 
   .shortcut-summary > div {
-    min-height: 62px;
-    padding: 0 12px;
-  }
-
-  .shortcut-summary > div:nth-child(2) {
+    min-height: 48px;
+    padding: 0;
+    border-bottom: 1px solid var(--line);
     border-right: 0;
   }
 
-  .shortcut-summary > div:last-child {
-    display: none;
-  }
-
-  .shortcut-summary > div:first-child {
-    padding-left: 0;
+  .shortcut-summary span {
+    margin-right: auto;
   }
 
   .features,
@@ -989,13 +978,12 @@ kbd {
   }
 
   .shortcut-row {
-    grid-template-columns: 34px minmax(0, 1fr);
+    grid-template-columns: 1fr;
     gap: 12px;
     padding: 18px 0;
   }
 
   .key-group {
-    grid-column: 2;
     margin-top: 2px;
   }
 
