@@ -1199,6 +1199,7 @@ TestResultSpeechControls()
         A_Clipboard := "initial original"
         TranslateFromTray()
         Assert(ResultView.SourceEdit.Value = A_Clipboard && !ResultEdit.Visible, "Open source draft")
+        TestFirstTranslationMaximize(ResultGui)
         DispatchInputButton(ResultView.ToggleButton)
         Assert(!ResultView.Expanded && !ResultView.SourceEdit.Visible, "Collapse via DOM click")
         PasteTranslationSource()
@@ -1220,6 +1221,37 @@ TestResultSpeechControls()
         ResultGui := 0, ResultView := 0, ResultEdit := 0, ResultCopyButton := 0
         ResultSpeakButton := {Text: "朗读译文"}
     }
+}
+
+TestFirstTranslationMaximize(window)
+{
+    ; Read the last painted footer bounds without forcing Sciter to lay out or repaint.
+    script := "
+    (
+        const footer = document.$('footer');
+        let bounds = '';
+        footer.paintForeground = () => {
+            bounds = footer.state.box('rect', 'border', 'window', true).slice(2).join(',');
+        };
+        globalThis.paintedFooterBounds = () => bounds;
+    )"
+    result := Buffer(16, 0)
+    try Assert(DllCall(Sciter.Fn(18), "Ptr", window.View, "Str", script, "UInt", StrLen(script), "Ptr", result),
+        "Observe translation footer paint")
+    finally DllCall(Sciter.Fn(130), "Ptr", result)
+
+    window.GetClientPos(, , &normalWidth, &normalHeight)
+    try {
+        ; The system command returns synchronously, without WinMaximize's post-command delay.
+        DllCall("SendMessageW", "Ptr", window.Hwnd, "UInt", 0x0112, "UPtr", 0xF030, "Ptr", 0, "Ptr")
+        rect := Buffer(16)
+        DllCall("GetClientRect", "Ptr", window.Hwnd, "Ptr", rect)
+        expected := NumGet(rect, 8, "Int") "," NumGet(rect, 12, "Int")
+        Assert(DllCall("IsZoomed", "Ptr", window.Hwnd) && window.Call("paintedFooterBounds") = expected,
+            "First maximize paints the footer at the new bottom-right corner")
+    } finally WinRestore(window)
+    window.GetClientPos(, , &width, &height)
+    Assert(width = normalWidth && height = normalHeight, "Restore retains the original translation window size")
 }
 
 RenderedPaneHeight(edit)
