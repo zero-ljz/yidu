@@ -10,12 +10,12 @@
 ;@Ahk2Exe-SetCompanyName zero-ljz（空心）
 ;@Ahk2Exe-SetDescription 译读
 ;@Ahk2Exe-SetCopyright Copyright (c) 2026 zero-ljz
-;@Ahk2Exe-SetVersion 1.5.2.0
+;@Ahk2Exe-SetVersion 1.6.0.0
 
 SendMode "Input"
 CoordMode "Mouse", "Screen"
 
-global APP_VERSION := "1.5.2"
+global APP_VERSION := "1.6.0"
 global CONFIG := {
     Hotkey: "^F1",
     SpeakHotkey: "^F2",
@@ -118,10 +118,10 @@ global SpeechErrorPath := ""
 global SpeechDonePath := ""
 global SpeechBusy := false
 global SpeechTrayMenuReady := false
-global SpeechPauseMenuLabel := "暂停朗读"
+global SpeechPauseMenuLabel := ""
 global SpeechStartedAt := 0
 global SpeechTimeoutMs := 60000
-global SpeechSynthesisPending := false
+global SpeechPendingIndex := 0
 global SpeechMciAlias := ""
 global SpeechWorkerProcessId := 0
 global SpeechWorkerScriptPath := ""
@@ -503,11 +503,6 @@ SetupTrayMenu()
     A_TrayMenu.Add(translateMenuText, TranslateFromTray)
     A_TrayMenu.Add(speakMenuText, SpeakFromTray)
     screenTextKey := FormatHotkey(CONFIG.ScreenTextHotkey)
-    SpeechPauseMenuLabel := "暂停朗读"
-    A_TrayMenu.Add(SpeechPauseMenuLabel, ToggleSpeechPause)
-    A_TrayMenu.Add("停止朗读", StopSpeech)
-    SpeechTrayMenuReady := true
-    UpdateSpeechTrayState()
     A_TrayMenu.Add()
 
     A_TrayMenu.Add("设置", ShowSettings.Bind(1))
@@ -515,6 +510,9 @@ SetupTrayMenu()
     A_TrayMenu.Add("关于译读", ShowAboutDialog)
     A_TrayMenu.Add()
     A_TrayMenu.Add("退出", (*) => ExitApp())
+    SpeechPauseMenuLabel := ""
+    SpeechTrayMenuReady := true
+    UpdateSpeechTrayState()
     A_TrayMenu.Default := translateMenuText
     A_TrayMenu.ClickCount := 1
     A_IconTip := SubStr(
@@ -533,30 +531,27 @@ UpdateSpeechTrayState()
     if !SpeechTrayMenuReady
         return
 
-    pauseLabel := IsObject(SpeechSession) && SpeechSession.Paused ? "继续朗读" : "暂停朗读"
-    if SpeechPauseMenuLabel != pauseLabel
-    {
-        A_TrayMenu.Rename(SpeechPauseMenuLabel, pauseLabel)
-        SpeechPauseMenuLabel := pauseLabel
-    }
+    pauseLabel := SpeechBusy ? (SpeechSession.Paused ? "继续朗读" : "暂停朗读") : ""
+    if pauseLabel = SpeechPauseMenuLabel
+        return
 
-    if SpeechBusy
-    {
-        A_TrayMenu.Enable(SpeechPauseMenuLabel)
-        A_TrayMenu.Enable("停止朗读")
-    }
-    else
-    {
-        A_TrayMenu.Disable(SpeechPauseMenuLabel)
-        A_TrayMenu.Disable("停止朗读")
-    }
+    if pauseLabel = "" {
+        A_TrayMenu.Delete(SpeechPauseMenuLabel)
+        A_TrayMenu.Delete("停止朗读")
+    } else if SpeechPauseMenuLabel = "" {
+        ; The separator after the two launcher commands is the third menu item.
+        A_TrayMenu.Insert("3&", "停止朗读", StopSpeech)
+        A_TrayMenu.Insert("停止朗读", pauseLabel, ToggleSpeechPause)
+    } else
+        A_TrayMenu.Rename(SpeechPauseMenuLabel, pauseLabel)
+    SpeechPauseMenuLabel := pauseLabel
 }
 
 
 UpdateSpeechControls()
 {
     global SpeechBusy, SpeechSession, ResultSpeakButton, ActiveInputDialog
-    global ResultView, ResultEdit, ResultCopyButton
+    global ResultView, ResultGui, ResultEdit, ResultCopyButton
 
     paused := IsObject(SpeechSession) && SpeechSession.Paused
     origin := IsObject(SpeechSession) ? SpeechSession.Origin : ""
@@ -575,13 +570,43 @@ UpdateSpeechControls()
             sourceButton := ResultView.SourceSpeakButton
             sourceButton.Text := readingSource ? playbackText : "朗读原文"
             sourceButton.Enabled := readingSource || Trim(ResultView.SourceEdit.Value) != ""
+            ResultGui.Element("stopSource").Visible := readingSource
+            ResultGui.Element("stopResult").Visible := readingResult
+            UpdateSpeechNavigation(ResultGui, readingSource || readingResult)
         }
     }
-    UpdateTranslationStopButton()
     if IsObject(ActiveInputDialog) && ActiveInputDialog.State.DraftKey = "voice"
     {
         ActiveInputDialog.SubmitButton.Text := SpeechBusy ? (paused ? "继续" : "暂停") : "朗读"
         ActiveInputDialog.CancelButton.Text := SpeechBusy ? "停止" : "关闭"
+        UpdateSpeechNavigation(ActiveInputDialog.Gui, SpeechBusy)
+        dialog := ActiveInputDialog
+        if dialog.PlaybackSession != SpeechSession {
+            transferFocus := WinActive(dialog.Gui) && dialog.Gui.Call("focused") = (SpeechBusy ? "input" : "reading")
+            dialog.PlaybackSession := SpeechSession
+            dialog.HighlightStart := dialog.HighlightEnd := -1
+            dialog.Reading.Value := SpeechBusy ? SpeechSession.Text : ""
+            dialog.Reading.Visible := SpeechBusy
+            dialog.Edit.Visible := !SpeechBusy
+            if transferFocus
+                (SpeechBusy ? dialog.Reading : dialog.Edit).Focus()
+        }
+        UpdateSpeechHighlight()
+    }
+}
+
+
+UpdateSpeechNavigation(window, active)
+{
+    global SpeechSession
+    visible := active && IsObject(SpeechSession) && SpeechSession.Chunks.Length > 1
+    window.Element("chunkNavigation").Visible := visible
+    if visible {
+        index := SpeechSession.CurrentIndex
+        total := SpeechSession.Chunks.Length
+        window.Element("chunkPosition").Text := index " / " total
+        window.Element("previousChunk").Enabled := index > 1
+        window.Element("nextChunk").Enabled := index < total
     }
 }
 
@@ -610,16 +635,15 @@ ShowAboutDialog(*)
         return
     }
     window := SciterWindow("about", "-MinimizeBox -MaximizeBox", "关于译读")
-    window.Element("version").Text := APP_VERSION
+    window.Element("version").Text := "版本 " APP_VERSION
     window.Actions := Map("repo", Run.Bind("https://github.com/zero-ljz/yidu"),
         "site", Run.Bind("https://yidu.iapp.run"), "policy", OpenPrivacyPolicy,
-        "email", Run.Bind("mailto:hi@iapp.run"), "sciter", Run.Bind("https://sciter.com"),
-        "close", CloseAboutDialog.Bind(window))
+        "sciter", Run.Bind("https://sciter.com"), "close", CloseAboutDialog.Bind(window))
     window.OnEvent("Close", CloseAboutDialog)
     window.OnEvent("Escape", CloseAboutDialog)
     AboutGui := window
     ApplyWindowAppearance(window)
-    window.Show("w400 h240")
+    window.Show("w400 h272")
 }
 
 
@@ -1164,27 +1188,22 @@ SpeakText(readSelection)
 {
     global CONFIG, ActiveInputDialog
 
-    if IsObject(ActiveInputDialog)
-    {
-        try WinActivate("ahk_id " . ActiveInputDialog.Gui.Hwnd)
-        return
-    }
-
     if !EnsureOnlineServicesConsent()
         return
 
     try
     {
-        sourceText := readSelection ? GetSelectedText() : ""
-
-        if sourceText = ""
-        {
+        ; Capture the selection before bringing the speech window to the foreground.
+        inPlaybackView := IsObject(ActiveInputDialog) && SpeechBusy && WinActive(ActiveInputDialog.Gui)
+        sourceText := readSelection && !inPlaybackView ? GetSelectedText() : ""
+        if IsObject(ActiveInputDialog)
+            WinActivate(ActiveInputDialog.Gui)
+        else
             PromptForText("译读 · 朗读", "朗读", "voice")
-            return
-        }
-
-        if sourceText != ""
+        if sourceText != "" {
+            ActiveInputDialog.Edit.Value := sourceText
             StartEdgeSpeech(sourceText, CONFIG.SpeechVoice)
+        }
     }
     catch Error as err
     {
@@ -1243,20 +1262,24 @@ PromptForText(windowTitle, submitLabel, selectorType := "")
     submit.Text := submitLabel
     secondary.Text := voice ? "关闭" : "取消"
     ActiveInputDialog := {Gui: inputGui, State: state, Edit: inputEdit, PinButton: pin,
-        SelectorList: selector, SpeedList: speed, SubmitButton: submit, CancelButton: secondary}
+        SelectorList: selector, SpeedList: speed, SubmitButton: submit, CancelButton: secondary,
+        Reading: inputGui.Element("reading"), PlaybackSession: 0, HighlightStart: -1, HighlightEnd: -1}
     inputGui.Actions := Map("pin", ToggleInputPinned.Bind(state, inputGui, pin),
+        "previousChunk", ChangeSpeechChunk.Bind(-1), "nextChunk", ChangeSpeechChunk.Bind(1),
         "selector", voice ? ChangeSpeechVoice.Bind(selector) : ChangeTranslationService.Bind(selector),
         "speed", () => SetSpeechSpeed(SPEECH_SPEEDS[speed.Value].Value),
         "submit", SubmitTextInput.Bind(state, inputEdit, inputGui),
         "secondary", HandleInputSecondaryButton.Bind(inputGui), "close", CancelTranslationInput.Bind(inputGui))
     inputGui.OnEvent("Close", CancelTranslationInput.Bind(inputGui))
     inputGui.OnEvent("Escape", CancelTranslationInput.Bind(inputGui))
-    if voice
-        UpdateSpeechControls()
     ApplyWindowAppearance(inputGui)
     inputGui.Show("w480 h260")
     inputEdit.Focus()
     inputEdit.Select(IsObject(draft) ? draft.SelectionStart : 0, IsObject(draft) ? draft.SelectionEnd : -1)
+    if voice {
+        UpdateSpeechControls()
+        return
+    }
     WinWaitClose("ahk_id " . inputGui.Hwnd)
     return state.Confirmed ? state.Text : ""
 }
@@ -1372,7 +1395,7 @@ SubmitTextInput(state, inputEdit, inputGui, *)
 
         if state.DraftKey = "voice"
         {
-            try StartEdgeSpeech(text, CONFIG.SpeechVoice)
+            try StartEdgeSpeech(inputEdit.Value, CONFIG.SpeechVoice)
             catch Error as err
                 TrayTip("无法朗读：" . err.Message, "译读朗读", 2)
             return
@@ -1464,7 +1487,7 @@ HandleInputKeyDown(wParam, lParam, message, hwnd)
         return 0
     }
     if IsObject(ActiveInputDialog) && hwnd = ActiveInputDialog.Gui.View
-        && !GetKeyState("Shift") && ActiveInputDialog.Gui.Call("focused") = "input" {
+        && !GetKeyState("Shift") && RegExMatch(ActiveInputDialog.Gui.Call("focused"), "^(input|reading)$") {
         SubmitTextInput(ActiveInputDialog.State, ActiveInputDialog.Edit, ActiveInputDialog.Gui)
         return 0
     }
@@ -2370,6 +2393,7 @@ CreateResultWindow()
         "source", HandleTranslationTextChange.Bind(ResultView.SourceEdit), "result", HandleTranslationTextChange.Bind(ResultEdit),
         "clear", ClearTranslationSource, "paste", PasteTranslationSource, "translate", HandleTranslationButton,
         "saySource", SpeakCurrentSource, "sayResult", SpeakCurrentTranslation, "stop", StopSpeech,
+        "previousChunk", ChangeSpeechChunk.Bind(-1), "nextChunk", ChangeSpeechChunk.Bind(1),
         "copy", CopyCurrentTranslation, "close", HideResultWindow)
     window.Show("Hide w480 h260")
     window.OnEvent("Size", FitRestoredTranslationWindow)
@@ -2569,17 +2593,6 @@ SetResultReadOnly(readOnly)
         ResultEdit.Op("attr", "readonly")
 }
 
-UpdateTranslationStopButton()
-{
-    global ResultGui, ResultView, SpeechBusy, SpeechSession
-    if !IsObject(ResultView)
-        return
-    origin := SpeechBusy && IsObject(SpeechSession) ? SpeechSession.Origin : ""
-    ResultGui.Element("stopSource").Visible := origin = "source"
-    ResultGui.Element("stopResult").Visible := origin = "translation"
-}
-
-
 FitRestoredTranslationWindow(window, state, *)
 {
     global ResultView
@@ -2774,32 +2787,49 @@ StartEdgeSpeech(text, voice, origin := "")
 
     StopSpeech()
 
-    chunks := SplitSpeechText(text)
+    text := StrReplace(StrReplace(text, "`r`n", "`n"), "`r", "`n")
+    starts := []
+    chunks := SplitSpeechText(text, starts)
     if chunks.Length = 0
         return
 
-    if !EnsureSpeechWorker()
-    {
-        TrayTip("无法启动系统语音工作进程。", "译读朗读", 2)
-        return
-    }
-
     uniqueId := DllCall("GetCurrentProcessId", "UInt") . "_" . A_TickCount
     SpeechSession := {
+        Text: text,
         Chunks: chunks,
+        ChunkStarts: starts,
+        WordTimings: Map(),
         Voice: voice,
         Origin: origin,
         Rate: SPEECH_SPEEDS[GetSpeechSpeedIndex(CONFIG.SpeechSpeed)].Rate,
         BasePath: A_Temp . "\YiDuTTS_" . uniqueId,
-        NextIndex: 1,
-        PendingChunk: 0,
-        ReadyChunk: 0,
-        PlayingChunk: 0,
+        CurrentIndex: 1,
+        AudioPaths: Map(),
         Paused: false
     }
     SpeechBusy := true
     UpdateSpeechControls()
-    QueueNextSpeechChunk()
+    UpdateSpeechQueue()
+}
+
+
+ChangeSpeechChunk(offset, *)
+{
+    global SpeechSession
+    previousCritical := A_IsCritical
+    Critical
+    try {
+        if !IsObject(SpeechSession)
+            return
+        index := SpeechSession.CurrentIndex + offset
+        if index < 1 || index > SpeechSession.Chunks.Length
+            return
+        CloseSpeechPlayback()
+        SpeechSession.CurrentIndex := index
+        UpdateSpeechControls()
+        UpdateSpeechQueue()
+    }
+    finally Critical(previousCritical)
 }
 
 
@@ -2819,7 +2849,7 @@ ToggleSpeechPause(*)
         {
             if SpeechMciAlias != ""
             {
-                mode := MciGetMode(SpeechMciAlias)
+                mode := MciGetStatus(SpeechMciAlias, "mode")
                 if mode = "playing" || mode = "seeking" || mode = "paused"
                 {
                     result := MciSend((paused ? "pause " : "resume ") . SpeechMciAlias)
@@ -2838,13 +2868,9 @@ ToggleSpeechPause(*)
             {
                 SetTimer(CheckSpeechPlayback, 50)
                 CheckSpeechPlayback()
-                QueueNextSpeechChunk()
             }
             else
-            {
-                StartReadySpeechChunk()
-                QueueNextSpeechChunk()
-            }
+                UpdateSpeechQueue()
         }
         catch Error as err
         {
@@ -2856,7 +2882,7 @@ ToggleSpeechPause(*)
 }
 
 
-SplitSpeechText(text)
+SplitSpeechText(text, starts := unset)
 {
     chunks := []
     start := 1
@@ -2905,8 +2931,11 @@ SplitSpeechText(text)
         }
 
         chunk := SubStr(text, start, length)
-        if RegExMatch(chunk, "\S")
+        if RegExMatch(chunk, "\S") {
             chunks.Push(chunk)
+            if IsSet(starts)
+                starts.Push(start - 1)
+        }
         start += length
     }
 
@@ -2914,22 +2943,47 @@ SplitSpeechText(text)
 }
 
 
-QueueNextSpeechChunk()
+UpdateSpeechQueue()
+{
+    global SpeechSession, SpeechMciAlias, SpeechPendingIndex
+
+    if !IsObject(SpeechSession)
+        return
+    index := SpeechSession.CurrentIndex
+    if SpeechSession.AudioPaths.Has(index) {
+        if !SpeechSession.Paused && SpeechMciAlias = "" {
+            try PlaySpeechAudio(SpeechSession.AudioPaths[index])
+            catch Error as err {
+                StopSpeech()
+                TrayTip("无法播放语音：" . err.Message, "译读朗读", 2)
+                return
+            }
+        }
+        index += 1 ; Prefetch just one chunk ahead of the selected one.
+    }
+    if SpeechPendingIndex && SpeechPendingIndex != index
+        ClearSpeechRequest()
+    if !SpeechSession.Paused && !SpeechPendingIndex && index <= SpeechSession.Chunks.Length
+        && !SpeechSession.AudioPaths.Has(index)
+        QueueSpeechChunk(index)
+}
+
+
+QueueSpeechChunk(index)
 {
     global SpeechSession, SpeechAudioPath, SpeechErrorPath, SpeechDonePath
-    global SpeechWorkerRequestPath, SpeechSynthesisPending, SpeechStartedAt
+    global SpeechWorkerRequestPath, SpeechPendingIndex, SpeechStartedAt
 
-    if !IsObject(SpeechSession) || SpeechSession.Paused || SpeechSynthesisPending
-        || IsObject(SpeechSession.ReadyChunk)
-        || SpeechSession.NextIndex > SpeechSession.Chunks.Length
+    if !EnsureSpeechWorker() {
+        StopSpeech()
+        TrayTip("无法启动系统语音工作进程。", "译读朗读", 2)
         return
+    }
 
-    index := SpeechSession.NextIndex
     chunkPath := SpeechSession.BasePath . "_" . index
     SpeechAudioPath := chunkPath . ".mp3"
     SpeechErrorPath := chunkPath . ".error"
     SpeechDonePath := chunkPath . ".done"
-    SpeechSession.PendingChunk := {AudioPath: SpeechAudioPath}
     requestTempPath := SpeechWorkerRequestPath . ".tmp"
     payload := Base64EncodeUtf8(SpeechSession.Chunks[index]) . "`n"
         . Base64EncodeUtf8(SpeechSession.Voice) . "`n"
@@ -2960,8 +3014,7 @@ QueueNextSpeechChunk()
         return
     }
 
-    SpeechSession.NextIndex += 1
-    SpeechSynthesisPending := true
+    SpeechPendingIndex := index
     SpeechStartedAt := A_TickCount
     SetTimer(CheckSpeechSynthesis, 50)
 }
@@ -2971,12 +3024,12 @@ CheckSpeechSynthesis()
 {
     global SpeechAudioPath, SpeechErrorPath, SpeechDonePath
     global SpeechStartedAt, SpeechTimeoutMs
-    global SpeechSynthesisPending, SpeechWorkerProcessId
+    global SpeechPendingIndex, SpeechWorkerProcessId
     global SpeechSession
 
     Critical
 
-    if !SpeechSynthesisPending
+    if !SpeechPendingIndex
     {
         SetTimer(CheckSpeechSynthesis, 0)
         return
@@ -3000,7 +3053,16 @@ CheckSpeechSynthesis()
     }
 
     SetTimer(CheckSpeechSynthesis, 0)
-    SpeechSynthesisPending := false
+    index := SpeechPendingIndex
+    SpeechPendingIndex := 0
+    timings := []
+    try {
+        for row in StrSplit(FileRead(SpeechDonePath, "UTF-8"), "`n", "`r") {
+            if RegExMatch(row, "^(\d+) (\d+) (\d+)$", &cue)
+                timings.Push({Time: Integer(cue[1]), Start: Integer(cue[2]), Length: Integer(cue[3])})
+        }
+    }
+    SpeechSession.WordTimings[index] := timings
     try FileDelete(SpeechDonePath)
     SpeechDonePath := ""
     errorMessage := ""
@@ -3028,31 +3090,15 @@ CheckSpeechSynthesis()
         if !FileExist(SpeechAudioPath) || FileGetSize(SpeechAudioPath) = 0
             throw Error("语音服务没有生成音频。")
 
-        SpeechSession.ReadyChunk := SpeechSession.PendingChunk
-        SpeechSession.PendingChunk := 0
+        SpeechSession.AudioPaths[index] := SpeechAudioPath
         SpeechAudioPath := ""
-        StartReadySpeechChunk()
+        UpdateSpeechQueue()
     }
     catch Error as err
     {
         StopSpeech()
         TrayTip("无法播放语音：" . err.Message, "译读朗读", 2)
     }
-}
-
-
-StartReadySpeechChunk()
-{
-    global SpeechSession
-
-    if !IsObject(SpeechSession) || SpeechSession.Paused || IsObject(SpeechSession.PlayingChunk)
-        || !IsObject(SpeechSession.ReadyChunk)
-        return
-
-    SpeechSession.PlayingChunk := SpeechSession.ReadyChunk
-    SpeechSession.ReadyChunk := 0
-    PlaySpeechAudio(SpeechSession.PlayingChunk.AudioPath)
-    QueueNextSpeechChunk()
 }
 
 
@@ -3070,7 +3116,9 @@ PlaySpeechAudio(audioPath)
     if result
         throw Error(GetMciErrorMessage(result))
 
-    result := MciSend("play " . SpeechMciAlias)
+    result := MciSend("set " . SpeechMciAlias . " time format milliseconds")
+    if !result
+        result := MciSend("play " . SpeechMciAlias)
 
     if result
     {
@@ -3080,12 +3128,46 @@ PlaySpeechAudio(audioPath)
     }
 
     SetTimer(CheckSpeechPlayback, 50)
+    UpdateSpeechHighlight()
+}
+
+
+UpdateSpeechHighlight()
+{
+    global SpeechSession, ActiveInputDialog, SpeechMciAlias
+    if !IsObject(SpeechSession) || !IsObject(ActiveInputDialog)
+        || ActiveInputDialog.PlaybackSession != SpeechSession
+        return
+    index := SpeechSession.CurrentIndex
+    start := SpeechSession.ChunkStarts[index]
+    length := 0
+    if SpeechMciAlias != "" {
+        cues := SpeechSession.WordTimings[index]
+        if !cues.Length
+            length := StrLen(SpeechSession.Chunks[index])
+        else {
+            position := MciGetStatus(SpeechMciAlias, "position")
+            if !IsNumber(position)
+                return
+            for cue in cues {
+                if cue.Time > Integer(position)
+                    break
+                start := SpeechSession.ChunkStarts[index] + cue.Start
+                length := cue.Length
+            }
+        }
+    }
+    if start != ActiveInputDialog.HighlightStart || start + length != ActiveInputDialog.HighlightEnd {
+        ActiveInputDialog.Reading.Select(start, start + length)
+        ActiveInputDialog.HighlightStart := start
+        ActiveInputDialog.HighlightEnd := start + length
+    }
 }
 
 
 CheckSpeechPlayback()
 {
-    global SpeechMciAlias, SpeechSession, SpeechSynthesisPending
+    global SpeechMciAlias, SpeechSession
 
     Critical
 
@@ -3098,85 +3180,66 @@ CheckSpeechPlayback()
         return
     }
 
-    mode := MciGetMode(SpeechMciAlias)
+    mode := MciGetStatus(SpeechMciAlias, "mode")
 
+    if mode = "playing"
+        UpdateSpeechHighlight()
     if mode = "playing" || mode = "seeking" || mode = "paused"
         return
 
+    if SpeechSession.CurrentIndex = SpeechSession.Chunks.Length
+        StopSpeech()
+    else
+        ChangeSpeechChunk(1)
+}
+
+
+CloseSpeechPlayback()
+{
+    global SpeechMciAlias
     SetTimer(CheckSpeechPlayback, 0)
-    MciSend("close " . SpeechMciAlias)
-    SpeechMciAlias := ""
-    if IsObject(SpeechSession) && IsObject(SpeechSession.PlayingChunk)
-    {
-        try FileDelete(SpeechSession.PlayingChunk.AudioPath)
-        SpeechSession.PlayingChunk := 0
+    if SpeechMciAlias != "" {
+        MciSend("close " . SpeechMciAlias)
+        SpeechMciAlias := ""
     }
+}
 
-    try StartReadySpeechChunk()
-    catch Error as err
-    {
-        StopSpeech()
-        TrayTip("无法播放语音：" . err.Message, "译读朗读", 2)
-        return
+
+ClearSpeechRequest()
+{
+    global SpeechAudioPath, SpeechErrorPath, SpeechDonePath, SpeechPendingIndex
+    SetTimer(CheckSpeechSynthesis, 0)
+    if SpeechPendingIndex
+        StopSpeechWorker()
+    for path in [SpeechAudioPath, SpeechErrorPath, SpeechDonePath, SpeechDonePath ? SpeechDonePath ".tmp" : ""] {
+        if path != "" && FileExist(path)
+            try FileDelete(path)
     }
-
-    if IsObject(SpeechSession) && !IsObject(SpeechSession.PlayingChunk)
-        && !SpeechSynthesisPending && !IsObject(SpeechSession.ReadyChunk)
-        StopSpeech()
+    SpeechPendingIndex := 0
+    SpeechAudioPath := SpeechErrorPath := SpeechDonePath := ""
 }
 
 
 StopSpeech(*)
 {
-    global SpeechAudioPath, SpeechErrorPath, SpeechDonePath
-    global SpeechBusy, SpeechStartedAt, SpeechMciAlias
-    global SpeechTimeoutMs, SpeechSynthesisPending
-    global SpeechSession
+    global SpeechBusy, SpeechStartedAt, SpeechTimeoutMs, SpeechSession
 
     previousCritical := A_IsCritical
     Critical
     try
     {
-        SetTimer(CheckSpeechSynthesis, 0)
-        SetTimer(CheckSpeechPlayback, 0)
-
-        if SpeechSynthesisPending
-            StopSpeechWorker()
-
-        if SpeechMciAlias != ""
-        {
-            MciSend("stop " . SpeechMciAlias)
-            MciSend("close " . SpeechMciAlias)
-            SpeechMciAlias := ""
-        }
-
-        if SpeechAudioPath != "" && FileExist(SpeechAudioPath)
-            try FileDelete(SpeechAudioPath)
-
-        if SpeechErrorPath != "" && FileExist(SpeechErrorPath)
-            try FileDelete(SpeechErrorPath)
-
-        if SpeechDonePath != "" && FileExist(SpeechDonePath)
-            try FileDelete(SpeechDonePath)
-
+        CloseSpeechPlayback()
+        ClearSpeechRequest()
         if IsObject(SpeechSession)
         {
-            for chunk in [SpeechSession.PlayingChunk, SpeechSession.ReadyChunk]
-            {
-                if IsObject(chunk) && FileExist(chunk.AudioPath)
-                    try FileDelete(chunk.AudioPath)
-            }
+            for index, path in SpeechSession.AudioPaths
+                try FileDelete(path)
         }
         SpeechSession := 0
-
-        SpeechAudioPath := ""
-        SpeechErrorPath := ""
-        SpeechDonePath := ""
         SpeechBusy := false
         UpdateSpeechControls()
         SpeechStartedAt := 0
         SpeechTimeoutMs := 60000
-        SpeechSynthesisPending := false
     }
     finally Critical(previousCritical)
 }
@@ -3291,12 +3354,12 @@ MciSend(command)
 }
 
 
-MciGetMode(alias)
+MciGetStatus(alias, item)
 {
     resultBuffer := Buffer(64 * 2, 0)
     result := DllCall(
         "winmm\mciSendStringW",
-        "Str", "status " . alias . " mode",
+        "Str", "status " . alias . " " . item,
         "Ptr", resultBuffer.Ptr,
         "UInt", 64,
         "Ptr", 0,
@@ -3573,7 +3636,7 @@ function Open-EdgeSpeechConnection {
         'Content-Type:application/json; charset=utf-8' + $crlf +
         'Path:speech.config' + $crlf + $crlf +
         '{"context":{"synthesis":{"audio":{"metadataoptions":' +
-        '{"sentenceBoundaryEnabled":"false","wordBoundaryEnabled":"false"},' +
+        '{"sentenceBoundaryEnabled":"false","wordBoundaryEnabled":"true"},' +
         '"outputFormat":"audio-24khz-48kbitrate-mono-mp3"}}}}' + $crlf
     Send-WebSocketText $script:edgeConnection.Socket $config
 }
@@ -3587,12 +3650,32 @@ function Get-EdgeSpeechSocket {
     return $script:edgeConnection.Socket
 }
 
-function Invoke-EdgeTtsChunk([string]$chunk, [IO.Stream]$audioStream) {
+function Add-EdgeWordTimings([string]$json, [string]$chunk, [ref]$cursor, $timings) {
+    try { $events = (ConvertFrom-Json -InputObject $json).Metadata } catch { return }
+    foreach ($event in $events) {
+        if ($event.Type -ne 'WordBoundary' -or $null -eq $event.Data.Offset) { continue }
+        $word = [string]$event.Data.text.Text
+        if (-not $word) { continue }
+        $start = $chunk.IndexOf($word, $cursor.Value, [StringComparison]::OrdinalIgnoreCase)
+        if ($start -lt 0) {
+            $word = [Net.WebUtility]::HtmlDecode($word)
+            $start = $chunk.IndexOf($word, $cursor.Value, [StringComparison]::OrdinalIgnoreCase)
+        }
+        if ($start -lt 0) { continue }
+        $millis = [long][Math]::Floor($event.Data.Offset / 10000)
+        $timings.Add("$millis $start $($word.Length)")
+        $cursor.Value = $start + $word.Length
+    }
+}
+
+function Invoke-EdgeTtsChunk([string]$chunk, [IO.Stream]$audioStream, $timings) {
     $chunkStart = $audioStream.Position
     $audioBytesBefore = $script:audioBytes
 
     for ($attempt = 1; $attempt -le 2; $attempt++) {
         try {
+            $cursor = 0
+            $timings.Clear()
             $requestId = [Guid]::NewGuid().ToString('N')
             $socket = Get-EdgeSpeechSocket
             $crlf = [char]13 + [char]10
@@ -3625,7 +3708,14 @@ function Invoke-EdgeTtsChunk([string]$chunk, [IO.Stream]$audioStream) {
                     $data = $message.ToArray()
                     if ($received.MessageType -eq [Net.WebSockets.WebSocketMessageType]::Text) {
                         $responseText = [Text.Encoding]::UTF8.GetString($data)
-                        if ($responseText.Contains('Path:turn.end')) { break receiveLoop }
+                        $separator = $responseText.IndexOf($crlf + $crlf)
+                        if ($separator -ge 0) {
+                            $headers = $responseText.Substring(0, $separator)
+                            if ($headers -match '(?im)^Path:turn\.end\s*$') { break receiveLoop }
+                            if ($headers -match '(?im)^Path:audio\.metadata\s*$') {
+                                Add-EdgeWordTimings $responseText.Substring($separator + 4) $chunk ([ref]$cursor) $timings
+                            }
+                        }
                     }
                     elseif ($data.Length -ge 2) {
                         $headerLength = ([int]$data[0] * 256) + [int]$data[1]
@@ -3659,6 +3749,7 @@ function Invoke-EdgeSpeechRequest(
     [string]$errorPath,
     [string]$donePath,
     [string]$rate = '+0%') {
+    $timings = [Collections.Generic.List[string]]::new()
     try {
     if ($rate -notin @('-25%', '+0%', '+25%', '+50%', '+100%')) {
         throw '朗读速度无效。'
@@ -3677,7 +3768,7 @@ function Invoke-EdgeSpeechRequest(
         [IO.FileAccess]::Write,
         [IO.FileShare]::Read)
     try {
-        Invoke-EdgeTtsChunk $text $audioStream
+        Invoke-EdgeTtsChunk $text $audioStream $timings
     }
     finally { $audioStream.Dispose() }
     if ($script:audioBytes -eq 0) {
@@ -3695,10 +3786,9 @@ function Invoke-EdgeSpeechRequest(
     }
     finally {
         try {
-            [IO.File]::WriteAllText(
-                $donePath,
-                '1',
-                [Text.UTF8Encoding]::new($false))
+            # Publish only after all cue rows have been written.
+            [IO.File]::WriteAllLines($donePath + '.tmp', $timings, [Text.UTF8Encoding]::new($false))
+            [IO.File]::Move($donePath + '.tmp', $donePath)
         }
         catch {}
     }

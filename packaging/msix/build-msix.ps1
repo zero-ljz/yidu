@@ -1,7 +1,7 @@
 param(
     [string]$Version = '',
     [string]$OutputPath = '',
-    [ValidateSet('Sideload', 'Store')]
+    [ValidateSet('Sideload', 'Store', 'Portable')]
     [string]$Mode = 'Sideload',
     [string]$IdentityName = 'YiDu.Desktop',
     [string]$Publisher = 'CN=zero-ljz',
@@ -14,7 +14,8 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $sourcePath = Join-Path $root 'YiDu.ahk'
 $iconPath = Join-Path $root 'YiDu.ico'
-$buildRoot = Join-Path $root 'build\msix'
+$buildFolder = if ($Mode -eq 'Portable') { 'portable' } else { 'msix' }
+$buildRoot = Join-Path $root "build\$buildFolder"
 $layoutPath = Join-Path $buildRoot 'layout'
 $developmentIdentityName = 'YiDu.Desktop'
 $developmentPublisher = 'CN=zero-ljz'
@@ -80,12 +81,16 @@ if ($Mode -eq 'Store') {
     }
 }
 
+$extension = if ($Mode -eq 'Portable') { '.zip' } else { '.msix' }
 if (-not $OutputPath) {
+    $displayVersion = ([version]$Version).ToString(3)
     if ($Mode -eq 'Store') {
         $OutputPath = Join-Path $root "release\YiDu-$Version-x64-store.msix"
     }
+    elseif ($Mode -eq 'Portable') {
+        $OutputPath = Join-Path $root "release\YiDu-$displayVersion-portable-x64.zip"
+    }
     else {
-        $displayVersion = (($Version -split '\.')[0..2] -join '.')
         $OutputPath = Join-Path $root "release\YiDu-$displayVersion-MSIX-x64.msix"
     }
 }
@@ -93,8 +98,8 @@ elseif (-not [IO.Path]::IsPathRooted($OutputPath)) {
     $OutputPath = Join-Path $root $OutputPath
 }
 $OutputPath = [IO.Path]::GetFullPath($OutputPath)
-if ([IO.Path]::GetExtension($OutputPath) -ne '.msix') {
-    throw "MSIX output path must use the .msix extension: $OutputPath"
+if ([IO.Path]::GetExtension($OutputPath) -ne $extension) {
+    throw "Output path must use the $extension extension: $OutputPath"
 }
 
 $Ahk2ExePath = Find-FirstExistingPath $Ahk2ExePath @(
@@ -105,6 +110,42 @@ $AhkBasePath = Find-FirstExistingPath $AhkBasePath @(
     (Join-Path $env:ProgramFiles 'AutoHotkey\v2\AutoHotkey64.exe'),
     (Join-Path ${env:ProgramFiles(x86)} 'AutoHotkey\v2\AutoHotkey64.exe')
 ) 'AutoHotkey v2 x64 base executable'
+
+if ([IO.Path]::GetFullPath($layoutPath) -ne [IO.Path]::Combine($root, 'build', $buildFolder, 'layout')) {
+    throw "Unexpected layout path: $layoutPath"
+}
+if (Test-Path -LiteralPath $layoutPath) {
+    Remove-Item -LiteralPath $layoutPath -Recurse -Force
+}
+New-Item -ItemType Directory -Force -Path $layoutPath | Out-Null
+
+$compiledPath = Join-Path $layoutPath 'YiDu.exe'
+$compilerArguments = @(
+    '/in', ('"' + $sourcePath + '"'),
+    '/out', ('"' + $compiledPath + '"'),
+    '/icon', ('"' + $iconPath + '"'),
+    '/base', ('"' + $AhkBasePath + '"')
+)
+$compilerProcess = Start-Process -FilePath $Ahk2ExePath -ArgumentList $compilerArguments -WindowStyle Hidden -Wait -PassThru
+if ($compilerProcess.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $compiledPath)) {
+    throw "Ahk2Exe failed with exit code $($compilerProcess.ExitCode)."
+}
+
+Copy-Item -LiteralPath (Join-Path $root 'LICENSE') -Destination (Join-Path $layoutPath 'LICENSE.txt') -Force
+$licenses = New-Item -ItemType Directory -Path (Join-Path $layoutPath 'third-party')
+Copy-Item -Path (Join-Path $root 'third-party\*.txt') -Destination $licenses
+
+$uiLayout = New-Item -ItemType Directory -Force -Path (Join-Path $layoutPath 'ui')
+Copy-Item -Path (Join-Path $root 'ui\*.html'), (Join-Path $root 'ui\*.css'), (Join-Path $root 'ui\*.js') -Destination $uiLayout
+$runtimeLayout = New-Item -ItemType Directory -Force -Path (Join-Path $uiLayout 'runtime\x64')
+Copy-Item -LiteralPath (Join-Path $root 'ui\runtime\x64\sciter.dll') -Destination $runtimeLayout
+
+New-Item -ItemType Directory -Force -Path (Split-Path -Parent $OutputPath) | Out-Null
+if ($Mode -eq 'Portable') {
+    Compress-Archive -Path (Join-Path $layoutPath '*') -DestinationPath $OutputPath -CompressionLevel Optimal -Force
+    Write-Host "Portable ZIP created: $OutputPath"
+    return
+}
 
 $sdkRoot = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\bin'
 $sdkBin = Get-ChildItem $sdkRoot -Directory |
@@ -121,47 +162,7 @@ if (-not $sdkBin) {
 $makeAppx = Join-Path $sdkBin.FullName 'x64\MakeAppx.exe'
 $signTool = Join-Path $sdkBin.FullName 'x64\SignTool.exe'
 
-if ([IO.Path]::GetFullPath($layoutPath) -ne [IO.Path]::Combine($root, 'build', 'msix', 'layout')) {
-    throw "Unexpected layout path: $layoutPath"
-}
-if (Test-Path -LiteralPath $layoutPath) {
-    Remove-Item -LiteralPath $layoutPath -Recurse -Force
-}
-New-Item -ItemType Directory -Force -Path $layoutPath | Out-Null
-New-Item -ItemType Directory -Force -Path (Join-Path $layoutPath 'tools') | Out-Null
-
-$compiledPath = Join-Path $layoutPath 'YiDu.exe'
-$compilerArguments = @(
-    '/in', ('"' + $sourcePath + '"'),
-    '/out', ('"' + $compiledPath + '"'),
-    '/icon', ('"' + $iconPath + '"'),
-    '/base', ('"' + $AhkBasePath + '"')
-)
-$compilerProcess = Start-Process -FilePath $Ahk2ExePath -ArgumentList $compilerArguments -WindowStyle Hidden -Wait -PassThru
-if ($compilerProcess.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $compiledPath)) {
-    throw "Ahk2Exe failed with exit code $($compilerProcess.ExitCode)."
-}
-
-Copy-Item -LiteralPath $iconPath -Destination (Join-Path $layoutPath 'YiDu.ico') -Force
-Copy-Item -LiteralPath (Join-Path $root 'LICENSE') -Destination (Join-Path $layoutPath 'LICENSE.txt') -Force
-
-$uiLayout = New-Item -ItemType Directory -Force -Path (Join-Path $layoutPath 'ui')
-Copy-Item -Path (Join-Path $root 'ui\*.html'), (Join-Path $root 'ui\*.css'), (Join-Path $root 'ui\*.js') -Destination $uiLayout
-$runtimeLayout = New-Item -ItemType Directory -Force -Path (Join-Path $uiLayout 'runtime\x64')
-Copy-Item -LiteralPath (Join-Path $root 'ui\runtime\x64\sciter.dll') -Destination $runtimeLayout
-
-# Include the corresponding application and LGPL helper sources for modification/recompilation.
-$sourceLayout = Join-Path $layoutPath 'source'
-New-Item -ItemType Directory -Force -Path $sourceLayout | Out-Null
-foreach ($sourceFile in @('YiDu.ahk', 'YiDu.ico', 'README.md', 'LICENSE', 'speech', 'screen', 'settings', 'third-party')) {
-    Copy-Item -LiteralPath (Join-Path $root $sourceFile) -Destination $sourceLayout -Recurse -Force
-}
-# The package already supplies the x64 runtime; only copy UI sources here.
-$sourceUiLayout = New-Item -ItemType Directory -Path (Join-Path $sourceLayout 'ui')
-Get-ChildItem -LiteralPath (Join-Path $root 'ui') |
-    Where-Object Name -ne 'runtime' |
-    Copy-Item -Destination $sourceUiLayout -Recurse -Force
-
+New-Item -ItemType Directory -Path (Join-Path $layoutPath 'tools') | Out-Null
 $startupHelperPath = Join-Path $layoutPath 'tools\YiDuStartupTask.exe'
 & (Join-Path $PSScriptRoot 'build-startup-helper.ps1') -OutputPath $startupHelperPath
 if ($LASTEXITCODE -ne 0) {
@@ -184,7 +185,6 @@ $manifest = $manifest.Replace('__PUBLISHER_DISPLAY_NAME__', [Security.SecurityEl
 $manifest = $manifest.Replace('__VERSION__', $Version)
 [IO.File]::WriteAllText((Join-Path $layoutPath 'AppxManifest.xml'), $manifest, (New-Object Text.UTF8Encoding($false)))
 
-New-Item -ItemType Directory -Force -Path (Split-Path -Parent $OutputPath) | Out-Null
 Remove-Item -LiteralPath $OutputPath -Force -ErrorAction SilentlyContinue
 & $makeAppx pack /o /h SHA256 /d $layoutPath /p $OutputPath
 if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $OutputPath)) {

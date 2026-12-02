@@ -35,8 +35,6 @@ try {
     $inputFunctions = Get-SourceBlock "`nPromptForText(" "`nSetSpeechVoice(voice, *)`n"
     $inputFunctions = $inputFunctions.Replace('A_Clipboard', 'TestInputClipboard')
     $inputFunctions = $inputFunctions.Replace('ActiveInputDialog, InputDrafts', 'ActiveInputDialog, InputDrafts, TestInputClipboard')
-    $inputFunctions = $inputFunctions.Replace('WinWaitClose("ahk_id " . inputGui.Hwnd)',
-        'SetTimer(InspectTestInput, -1)' + "`n    " + 'WinWaitClose("ahk_id " . inputGui.Hwnd)')
     $inputEvents = Get-SourceBlock "`nToggleInputPinned(" "`nGetTranslationTargetLanguage("
     $inputEvents = $inputEvents.Replace('TrayTip(', 'TestTrayTip(')
     $translationEntry = Get-SourceBlock "`nTranslateFromTray(*)`n" "`nSpeakFromHotkey(*)`n"

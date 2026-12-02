@@ -87,6 +87,8 @@ textarea:empty { color: var(secondary); }
 footer { border-top: 1dip solid var(divider); padding: 9dip 16dip; border-spacing: 8dip; }
 footer > button:not(.quiet) { min-width: 76dip; }
 footer > button.quiet { padding: 0 8dip; }
+#chunkNavigation { flow: horizontal; vertical-align: middle; border-spacing: 3dip; }
+#chunkPosition { color: var(secondary); white-space: nowrap; }
 #screen-text footer { flow: horizontal-wrap; width: *; }
 #screen-text footer > button { min-width: 0; }
 #screen-text .workspace { min-height: 0; overflow: hidden; padding-top: 16dip; }
@@ -130,14 +132,13 @@ p { margin: 8dip 0; color: var(secondary); line-height: 1.5em; }
 #error { color: var(danger); white-space: pre-wrap; }
 
 .info { padding: 14dip 20dip; }
-#about .info { margin: 16dip 20dip; padding: 0; }
-.about-card { padding: 12dip 16dip 8dip; }
-.about-heading { border-spacing: 8dip; }
-#version, .about-author, #about .credit { color: var(secondary); font-size: 12dip; }
-.about-summary { margin: 4dip 0; color: var(text); }
-.about-author { margin: 0; }
-.about-links { margin-top: 12dip; padding-top: 6dip; border-top: 1dip solid var(divider); border-spacing: 12dip; }
-#about button.credit:hover { color: var(accent); }
+.about-heading h1 { width: *; }
+#about #version { color: var(secondary); font-size: 12dip; }
+#about .row { min-height: 24dip; }
+#about .row > span { color: var(secondary); }
+#about .row > button.link { min-width: 0; padding: 0; }
+#about footer { padding: 10dip 20dip; }
+.about-links { border-spacing: 12dip; }
 h1 { margin: 0; font-size: 24dip; font-weight: 600; }
 .subtitle { margin: 4dip 0 12dip; }
 .notice { padding: 9dip 12dip; margin-top: 12dip; color: var(text); background: var(tint); }

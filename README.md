@@ -32,6 +32,12 @@
 - 支持开机自启、管理员模式和托盘菜单设置
 - 支持跟随系统、深色、浅色界面以及可选的窗口半透明效果
 
+## 1.6.0 更新（2026-12-02）
+
+- 重新排版「关于译读」，官网地址可直接点击，移除邮件反馈入口。
+- 简化设置中快捷键的录入提示。
+- 修复文本框右键全选后失焦的问题，可直接复制或继续输入。
+
 ## 1.5.2 更新（2026-11-21）
 
 - 支持朗读原文和译文，并统一朗读、暂停、继续和停止操作。
@@ -67,9 +73,15 @@ cd yidu
 
 应用窗口使用 AutoHotkey v2 直接调用 Sciter.JS，保留 Windows 原生标题栏、系统菜单和边框。源码已随附 x86、x64 两种运行库，按解释器位数自动加载。DLL 来自[官方 SDK 的固定版本](https://github.com/c-smile/sciter-js-sdk/tree/e3f9580f25a2ca09eca8b7a725c0af7ec4e80f54/bin/windows)，许可说明见 `third-party/sciter-LICENSE.txt`。
 
-界面图标取自 [Microsoft Fluent UI System Icons](https://github.com/microsoft/fluentui-system-icons)（MIT 许可）。使用 Ahk2Exe 编译时请选择 `YiDu.ico` 作为图标。便携发布时，在 EXE 旁保留 `YiDu.ico`、`ui`（HTML、CSS、JS 及对应位数的 `runtime` 子目录）和第三方许可。
+界面图标取自 [Microsoft Fluent UI System Icons](https://github.com/microsoft/fluentui-system-icons)（MIT 许可）。编译时，Ahk2Exe 会将 `YiDu.ico` 嵌入 EXE。
 
-## 构建 MSIX
+## 构建 Windows x64 发布包
+
+安装 AutoHotkey v2 和 Ahk2Exe 后，运行以下命令即可在 `release` 目录生成便携 ZIP。解压后运行 `YiDu.exe`。
+
+```powershell
+.\packaging\msix\build-msix.ps1 -Mode Portable
+```
 
 构建 x64 MSIX 需要安装 AutoHotkey v2（含 Ahk2Exe）和 Windows SDK（含 MakeAppx、SignTool 与 Windows Runtime 元数据）。运行：
 
@@ -77,13 +89,11 @@ cd yidu
 powershell -NoProfile -ExecutionPolicy Bypass -File .\packaging\msix\build-msix.ps1
 ```
 
-x64 MSIX 只包含一份 Sciter 运行库。要运行从包内 `source` 目录提取的源码，请将包根目录的 `ui\runtime\x64\sciter.dll` 复制到提取目录中的相同位置，并使用 64 位 AutoHotkey v2。
-
 脚本会从 `YiDu.ahk` 的 Ahk2Exe 指令读取版本，编译主程序和开机启动任务组件，并在 `release` 目录生成经过开发证书签名的 `.msix` 与对应 `.cer`。MSIX 图标仅在缺失，或原图 `assets/yidu-icon.png`、生成脚本比输出图片更新时重新生成；需要强制更新时可运行 `.\packaging\msix\generate-assets.ps1 -Force`。首次旁加载可运行：
 
 ```powershell
 .\packaging\msix\install-development-msix.ps1 `
-  -PackagePath .\release\YiDu-1.5.2-MSIX-x64.msix
+  -PackagePath .\release\YiDu-1.6.0-MSIX-x64.msix
 ```
 
 安装脚本会请求管理员权限，将开发证书导入本机信任区并安装包。正式提交 Microsoft Store 时，脚本会自动使用 Partner Center 分配给译读的包标识和发布者，并生成不带开发签名的商店包：
@@ -92,7 +102,7 @@ x64 MSIX 只包含一份 Sciter 运行库。要运行从包内 `source` 目录�
 .\packaging\msix\build-msix.ps1 -Mode Store
 ```
 
-商店包文件名使用“应用英文名称-四段版本号-x64-store.msix”，例如 `release\YiDu-1.5.2.0-x64-store.msix`；传入三段版本号时会自动补上第四段 `.0`。
+商店包文件名使用“应用英文名称-四段版本号-x64-store.msix”，例如 `release\YiDu-1.6.0.0-x64-store.msix`；传入三段版本号时会自动补上第四段 `.0`。
 
 商店包清单使用 `zero-ljz.65035B1959F4`、`CN=2393B316-80C9-466F-AA0D-A54F1924BC33` 和发布者显示名称 `zero-ljz`。产品的 Microsoft Store ID 为 `9MTM3STZL8L1`。
 
@@ -117,7 +127,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\run-speech-tests.ps1
 | 操作 | 默认快捷键 | 说明 |
 | --- | --- | --- |
 | 翻译 | `Ctrl + F1` | 在统一翻译窗口中翻译选中文字；没有选中文字时打开窗口输入原文 |
-| 朗读 | `Ctrl + F2` | 朗读选中的文本；没有选中文本时打开输入窗口并选择音色 |
+| 朗读 | `Ctrl + F2` | 打开朗读窗口，填入选中文字并自动朗读。没有选区时打开窗口供输入 |
 | 屏幕取字 | `Ctrl + 鼠标中键` | 将鼠标移到目标控件上，按住 Ctrl 并点击中键读取文字 |
 
 屏幕取字通过 Windows UI Automation 在本机读取鼠标所指控件提供的文字，无需选中或开启在线服务。
@@ -156,15 +166,16 @@ Windows 11 默认在标题栏和窗口背景显示系统云母效果。开启译
 
 翻译窗口最大化或钉住时，切换到其他程序会保持显示。未钉住的普通窗口失焦后自动隐藏。隐藏或关闭后会在本次运行的内存中保留原文、译文和语言选择，重新打开即可继续编辑。从托盘打开时，最大化的窗口在原显示器上继续最大化，普通窗口未钉住时居中、钉住时保留当前位置；选取新文字直接翻译时会按设置显示在鼠标旁，替换原文，并默认收起原文区，需要查看或编辑时可手动展开。翻译过程中关闭或失焦隐藏窗口会取消当前请求。朗读输入窗口失焦关闭时会保留草稿和光标位置，重新打开可继续输入。朗读窗口钉住后仍可从托盘或快捷键打开翻译窗口，两个窗口可同时保留。
 
-朗读输入窗口点击“朗读”后保持打开，文本仍可编辑。播放期间主按钮切换为“暂停／继续”，右侧按钮为“停止”；结束或停止后恢复“朗读”，保留文本供再次朗读。关闭或失焦只收起窗口并保留文本，后台朗读继续，重新打开后与托盘同步当前播放状态。修改文本、音色和语速对下一次朗读生效。
+朗读时文本框为只读，随播放进度高亮当前词。语音服务未返回词时间信息时，高亮当前合成段。暂停时保留阅读位置，停止或读完后可继续编辑。关闭窗口后朗读可在后台继续，再次打开会显示当前进度。音色和语速的修改对下一次朗读生效。
 
 托盘的“暂停朗读／继续朗读”和翻译结果窗口的“暂停／继续”按钮同步控制当前朗读。暂停会保留播放位置，正在合成的分段可以完成，但不会自动播放；继续后从暂停处接着读。“停止朗读”会结束当前朗读并清理音频。
+
+长文本分为多段时，朗读窗口和正在朗读原文或译文的翻译窗口底部会显示当前段号和总段数。点击“上一段”或“下一段”可从目标段开头播放。暂停时可先选段，再点“继续”播放。回听会复用本次朗读已合成的音频。
 
 托盘菜单按以下顺序排列：
 
 - 翻译、朗读（显示当前快捷键）
-- 暂停朗读／继续朗读（合成或播放期间可用）
-- 停止朗读（合成或播放期间可用）
+- 暂停朗读／继续朗读、停止朗读（仅在有朗读任务时显示）
 - 设置（直接打开统一设置窗口）
 - 打开数据目录
 - 关于译读
@@ -238,4 +249,4 @@ OnlineServicesConsent=0
 
 译读主体使用 [MIT License](LICENSE)。语音鉴权模块 [speech/EdgeSpeechToken.ahk](speech/EdgeSpeechToken.ahk) 改编自 [edge-tts](https://github.com/rany2/edge-tts)，使用 LGPL-3.0-only；许可原文见 [第三方许可](third-party/edge-tts-LICENSE.txt) 和 [GPLv3](third-party/GPL-3.0.txt)。
 
-MSIX 包内的 `source` 目录包含主程序、鉴权模块源码与许可文本，可按“从源码运行”中的说明修改并重新编译主程序。
+发布包内的 `third-party` 目录包含第三方许可文本。主程序和语音鉴权模块的源码可从 [GitHub 仓库](https://github.com/zero-ljz/yidu) 获取。

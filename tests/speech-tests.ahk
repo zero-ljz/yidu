@@ -18,6 +18,7 @@ global TestSaveCancelledBeforeCommit := false
 global IS_PACKAGED := false
 global ShowResultAtMouse := true
 global TestPlaybackMode := "stopped"
+global TestPlaybackPosition := 0
 global TestPlaybackCount := 0
 global TestPlaybackError := false
 global TestMciErrorCommand := ""
@@ -108,6 +109,8 @@ try
     FileAppend("PASS: playback queue`n", "*")
     TestSpeechPause()
     FileAppend("PASS: pause, resume, segment boundaries and paused cleanup`n", "*")
+    TestSpeechNavigation()
+    FileAppend("PASS: segment navigation, interrupted prefetch, replay and paused selection`n", "*")
     TestResultSpeechControls()
     FileAppend("PASS: translation editing, speech and draft recovery`n", "*")
     TestFailuresAndCancellation()
@@ -172,6 +175,8 @@ TestTraySettings()
     Assert(CONFIG.SpeechSpeed = 1.5, "Saved speech speed preserved")
     TestStartup()
     Assert(TestNotifications.Length = 0 && TestFirstRunCount = 0, "Existing user quiet startup")
+    for label in ["上一段", "下一段", "暂停朗读", "继续朗读", "停止朗读"]
+        Assert(MenuItemPosition(A_TrayMenu, label) = -1, "Idle tray omits " label)
     Assert(MenuItemPosition(A_TrayMenu, "屏幕取字`t" FormatHotkey(CONFIG.ScreenTextHotkey)) = -1, "Screen capture has no tray command")
     SetSpeechVoice("en-US-GuyNeural")
     Assert(IniRead(CONFIG_PATH, "Settings", "SpeechVoice") = "en-US-GuyNeural", "Quick voice choice persisted")
@@ -760,6 +765,7 @@ TestVoiceInputPlayback()
 {
     global CONFIG, InputDrafts, TestVoiceSession, SpeechSession, SpeechBusy, ActiveInputDialog
     global TestSelectedText, TestVoiceScenario, TestInputError
+    global TestPlaybackPosition
     savedVoice := CONFIG.SpeechVoice
     savedSpeed := CONFIG.SpeechSpeed
     InputDrafts.Clear()
@@ -773,6 +779,7 @@ TestVoiceInputPlayback()
             TestInputError := ""
             Critical "Off"
             SpeakText(false)
+            InspectTestInput()
             Critical
             TestVoiceScenario := ""
             Assert(TestInputError = "", TestInputError)
@@ -784,8 +791,33 @@ TestVoiceInputPlayback()
         Assert(!SpeechBusy, "Stopped or completed speech stays stopped after input closes")
         TestSelectedText := "selected text"
         SpeakText(true)
-        Assert(!IsObject(ActiveInputDialog) && SpeechSession.Chunks[1] = TestSelectedText, "Selected text starts speech without input window")
+        Assert(IsObject(ActiveInputDialog) && ActiveInputDialog.Reading.Visible && !ActiveInputDialog.Edit.Visible
+            && ActiveInputDialog.Reading.Value == TestSelectedText && IsReadOnly(ActiveInputDialog.Reading),
+            "The hotkey opens the speech window and starts a read-only selection")
+        CompleteTestChunk("audio", "", "0 0 8`n250 9 4")
+        Assert(ActiveInputDialog.Reading.Op("selection", "selectionText") == "selected", "First spoken word is highlighted")
+        TestPlaybackPosition := 260
+        CheckSpeechPlayback()
+        Assert(ActiveInputDialog.Reading.Op("selection", "selectionText") == "text", "Highlight follows the device clock")
+        ToggleSpeechPause()
+        TestPlaybackPosition := 0
+        CheckSpeechPlayback()
+        Assert(ActiveInputDialog.Reading.Op("selection", "selectionText") == "text", "Paused highlight stays on its word")
         StopSpeech()
+        Assert(ActiveInputDialog.Edit.Visible && ActiveInputDialog.Edit.Value == TestSelectedText, "Stop restores the selected text for editing")
+        dialog := ActiveInputDialog
+        TestSelectedText := RepeatText("甲", 200) "`r`n" Chr(0x1F642) " 下一段"
+        SpeakText(true)
+        Assert(ActiveInputDialog = dialog && dialog.Gui.Element("nextChunk").Enabled,
+            "The next hotkey selection reuses the same window and enables navigation")
+        DispatchInputButton(dialog.Gui.Element("nextChunk"))
+        CompleteTestChunk("audio", "", "0 4 3")
+        Assert(dialog.Reading.Op("selection", "selectionText") == "下一段",
+            "The next chunk highlights the correct UTF-16 range after a newline and emoji")
+        DispatchInputButton(dialog.Gui.Element("previousChunk"))
+        CompleteTestChunk("audio", "", "0 0 1")
+        Assert(dialog.Reading.Op("selection", "selectionStart") = 0
+            && dialog.Reading.Op("selection", "selectionText") == "甲", "Previous starts highlighting at the beginning")
     }
     finally
     {
@@ -842,6 +874,18 @@ InspectVoicePlaybackInput()
             dialog.Edit.Value := " "
             DispatchInputButton(dialog.SubmitButton)
             Assert(!SpeechBusy, "Blank input does not start speech")
+            dialog.Edit.Value := RepeatText("字", 900)
+            DispatchInputButton(dialog.SubmitButton)
+            Assert(dialog.Gui.Element("chunkNavigation").Visible
+                && !dialog.Gui.Element("previousChunk").Enabled, "Speech navigation starts at the first segment")
+            DispatchInputButton(dialog.Gui.Element("nextChunk"))
+            Assert(dialog.Gui.Element("chunkPosition").Text = "2 / 3", "Speech window selects the next segment")
+            Assert(MenuItemPosition(A_TrayMenu, "上一段") = -1 && MenuItemPosition(A_TrayMenu, "下一段") = -1,
+                "Segment navigation stays in the window during playback")
+            DispatchInputButton(dialog.Gui.Element("previousChunk"))
+            Assert(dialog.Gui.Element("chunkPosition").Text = "1 / 3", "Speech window selects the previous segment")
+            DispatchInputButton(dialog.CancelButton)
+            Assert(!dialog.Gui.Element("chunkNavigation").Visible, "Stopping hides speech navigation")
             dialog.Edit.Value := "first text"
             DispatchInputButton(dialog.SubmitButton)
             Assert(dialog.Edit.Value == "first text" && !dialog.State.Confirmed, "Starting speech keeps input without submitting on later close")
@@ -849,21 +893,29 @@ InspectVoicePlaybackInput()
             rate := SpeechSession.Rate
             CompleteTestChunk()
             count := TestPlaybackCount
-            dialog.Edit.Value := ""
             DispatchInputButton(dialog.SubmitButton)
             Assert(SpeechSession.Paused, "Speech input pauses the current session")
-            dialog.Edit.Value := "  next text  "
+            Assert(dialog.Reading.Visible && IsReadOnly(dialog.Reading) && !dialog.Edit.Visible,
+                "Paused speech keeps a read-only view")
             SetSpeechVoice("en-US-JennyNeural")
             SetSpeechSpeed(1.25)
             Assert(SpeechSession.Chunks[1] = "first text" && SpeechSession.Voice = voice && SpeechSession.Rate = rate,
-                "Edits, voice and rate changes do not alter running speech")
+                "Voice and rate changes do not alter running speech")
             DispatchInputButton(dialog.SubmitButton)
             Assert(TestPlaybackCount = count, "Input resume does not restart playback")
             DispatchSpeechMenu("暂停朗读")
+            SetupTrayMenu()
+            Assert(MenuItemPosition(A_TrayMenu, "继续朗读") = 2 && MenuItemPosition(A_TrayMenu, "停止朗读") = 3,
+                "Rebuilding the tray while paused restores the playback controls")
+            DispatchSpeechMenu("继续朗读")
+            Assert(!SpeechSession.Paused && MenuItemPosition(A_TrayMenu, "暂停朗读") = 2, "Tray resumes the session")
             DispatchSpeechMenu("停止朗读")
-            Assert(dialog.Edit.Value == "  next text  ", "Tray stop preserves editable text")
+            Assert(MenuItemPosition(A_TrayMenu, "暂停朗读") = -1 && MenuItemPosition(A_TrayMenu, "停止朗读") = -1,
+                "Stopping removes tray playback controls")
+            Assert(dialog.Edit.Visible && dialog.Edit.Value == "first text", "Tray stop restores editable text")
+            dialog.Edit.Value := "  next text  "
             DispatchInputButton(dialog.SubmitButton)
-            Assert(SpeechSession.Chunks[1] = "next text" && SpeechSession.Voice = CONFIG.SpeechVoice
+            Assert(SpeechSession.Chunks[1] == "  next text  " && SpeechSession.Voice = CONFIG.SpeechVoice
                 && SpeechSession.Rate = "+25%", "Next reading uses edited text, voice and speed")
             CompleteTestChunk()
             FinishTestPlayback()
@@ -1202,7 +1254,7 @@ StartTestSpeech(length := 1000)
     StartEdgeSpeech(RepeatText("字", length), "zh-CN-XiaoyiNeural")
 }
 
-CompleteTestChunk(audio := "audio", errorMessage := "")
+CompleteTestChunk(audio := "audio", errorMessage := "", timings := "1")
 {
     global SpeechAudioPath, SpeechErrorPath, SpeechDonePath, SpeechWorkerRequestPath
     if FileExist(SpeechWorkerRequestPath)
@@ -1211,7 +1263,7 @@ CompleteTestChunk(audio := "audio", errorMessage := "")
         FileAppend(audio, SpeechAudioPath)
     if errorMessage != ""
         FileAppend(errorMessage, SpeechErrorPath, "UTF-8")
-    FileAppend("1", SpeechDonePath)
+    FileAppend(timings, SpeechDonePath)
     CheckSpeechSynthesis()
 }
 
@@ -1224,8 +1276,8 @@ FinishTestPlayback()
 
 TestPlaybackQueue()
 {
-    global SpeechSession, SpeechBusy, SpeechSynthesisPending, SpeechStartedAt
-    global SpeechWorkerRequestPath, TestPlaybackCount
+    global SpeechSession, SpeechBusy, SpeechPendingIndex, SpeechStartedAt
+    global SpeechWorkerRequestPath, SpeechMciAlias, TestPlaybackCount
     TestPlaybackCount := 0
     SetSpeechSpeed(1.5)
     StartTestSpeech()
@@ -1237,24 +1289,24 @@ TestPlaybackQueue()
     Assert(SpeechSession.Rate = "+50%", "Active session keeps its starting speed")
     Assert(TestPlaybackCount = 0, "Playback before synthesis")
     CompleteTestChunk()
-    firstPath := SpeechSession.PlayingChunk.AudioPath
-    Assert(TestPlaybackCount = 1 && SpeechSynthesisPending, "First playback and prefetch")
+    firstPath := SpeechSession.AudioPaths[SpeechSession.CurrentIndex]
+    Assert(TestPlaybackCount = 1 && SpeechPendingIndex, "First playback and prefetch")
     request := StrSplit(Trim(FileRead(SpeechWorkerRequestPath, "UTF-8")), "`n", "`r")
     Assert(request[6] = Base64EncodeUtf8("+50%"), "Prefetched chunk keeps session speed")
-    Assert(SpeechSession.NextIndex = 3, "Exactly one prefetched chunk")
+    Assert(SpeechPendingIndex = 2, "Exactly one prefetched chunk")
     Assert(A_TickCount - SpeechStartedAt < 1000, "Per-chunk timeout reset")
     CompleteTestChunk()
-    Assert(TestPlaybackCount = 1 && IsObject(SpeechSession.ReadyChunk), "Prefetch waits for playback")
-    Assert(!SpeechSynthesisPending && SpeechSession.NextIndex = 3, "Bounded prefetch")
+    Assert(TestPlaybackCount = 1 && SpeechSession.AudioPaths.Has(2), "Prefetch waits for playback")
+    Assert(!SpeechPendingIndex && SpeechSession.AudioPaths.Count = 2, "Bounded prefetch")
     FinishTestPlayback()
-    Assert(!FileExist(firstPath), "Played audio removed")
-    Assert(TestPlaybackCount = 2 && SpeechSynthesisPending, "Second playback and third synthesis")
+    Assert(FileExist(firstPath), "Played audio available for replay")
+    Assert(TestPlaybackCount = 2 && SpeechPendingIndex, "Second playback and third synthesis")
     FinishTestPlayback()
-    Assert(SpeechBusy && !IsObject(SpeechSession.PlayingChunk), "Wait for slow synthesis")
+    Assert(SpeechBusy && SpeechMciAlias = "", "Wait for slow synthesis")
     CompleteTestChunk()
-    Assert(TestPlaybackCount = 3 && !SpeechSynthesisPending, "Resume after slow synthesis")
+    Assert(TestPlaybackCount = 3 && !SpeechPendingIndex, "Resume after slow synthesis")
     FinishTestPlayback()
-    Assert(!SpeechBusy && !IsObject(SpeechSession), "Final playback finishes session")
+    Assert(!SpeechBusy && !IsObject(SpeechSession) && !FileExist(firstPath), "Final playback cleans cached audio")
     StartTestSpeech(20)
     Assert(SpeechSession.Rate = "+100%", "Next session uses changed speed")
     StopSpeech()
@@ -1269,7 +1321,7 @@ AssertSpeechState(paused := false, busy := true)
 
 TestSpeechPause()
 {
-    global SpeechSession, SpeechMciAlias, SpeechSynthesisPending, TestPlaybackCount
+    global SpeechSession, SpeechMciAlias, SpeechPendingIndex, TestPlaybackCount
     global TestPlaybackMode, TestMciErrorCommand, TestNotifications
 
     StopSpeech()
@@ -1280,33 +1332,33 @@ TestSpeechPause()
     AssertSpeechState(true)
     count := TestPlaybackCount
     CompleteTestChunk()
-    readyPath := SpeechSession.ReadyChunk.AudioPath
+    readyPath := SpeechSession.AudioPaths[1]
     CheckSpeechPlayback()
-    QueueNextSpeechChunk()
+    UpdateSpeechQueue()
     Assert(TestPlaybackCount = count && SpeechMciAlias = "" && FileExist(readyPath), "Pause before first audio prevents playback")
-    Assert(!SpeechSynthesisPending && SpeechSession.NextIndex = 2, "Paused synthesis keeps one ready segment")
+    Assert(!SpeechPendingIndex && SpeechSession.AudioPaths.Count = 1, "Paused synthesis keeps one ready segment")
     ToggleSpeechPause()
     AssertSpeechState()
-    Assert(TestPlaybackCount = count + 1 && SpeechSynthesisPending, "Resume starts ready segment and prefetch")
-    playingPath := SpeechSession.PlayingChunk.AudioPath
+    Assert(TestPlaybackCount = count + 1 && SpeechPendingIndex, "Resume starts ready segment and prefetch")
+    playingPath := SpeechSession.AudioPaths[SpeechSession.CurrentIndex]
     alias := SpeechMciAlias
     rate := SpeechSession.Rate
     ToggleSpeechPause()
     AssertSpeechState(true)
     Assert(TestPlaybackMode = "paused", "MCI pause sent")
     CompleteTestChunk()
-    readyPath := SpeechSession.ReadyChunk.AudioPath
+    readyPath := SpeechSession.AudioPaths[2]
     CheckSpeechPlayback()
-    StartReadySpeechChunk()
+    UpdateSpeechQueue()
     Assert(FileExist(playingPath) && FileExist(readyPath) && SpeechMciAlias = alias, "Paused playback retains audio and device")
-    Assert(TestPlaybackCount = count + 1 && SpeechSession.NextIndex = 3, "Prefetch cannot advance during pause")
+    Assert(TestPlaybackCount = count + 1 && SpeechSession.AudioPaths.Count = 2, "Prefetch cannot advance during pause")
     SetSpeechSpeed(0.75)
     for attempt in [1, 2, 3]
     {
         ToggleSpeechPause()
         AssertSpeechState()
         Assert(TestPlaybackMode = "playing" && SpeechMciAlias = alias
-            && SpeechSession.PlayingChunk.AudioPath = playingPath, "Resume keeps current segment and device")
+            && SpeechSession.AudioPaths[SpeechSession.CurrentIndex] = playingPath, "Resume keeps current segment and device")
         Assert(TestPlaybackCount = count + 1 && SpeechSession.Rate = rate, "Resume does not restart or change session rate")
         ToggleSpeechPause()
     }
@@ -1317,20 +1369,20 @@ TestSpeechPause()
     StartTestSpeech()
     CompleteTestChunk()
     FinishTestPlayback()
-    Assert(SpeechMciAlias = "" && SpeechSynthesisPending, "Waiting at segment boundary")
+    Assert(SpeechMciAlias = "" && SpeechPendingIndex, "Waiting at segment boundary")
     ToggleSpeechPause()
     count := TestPlaybackCount
     CompleteTestChunk()
     AssertSpeechState(true)
     Assert(TestPlaybackCount = count, "Boundary pause holds next segment")
     ToggleSpeechPause()
-    Assert(TestPlaybackCount = count + 1 && SpeechSynthesisPending, "Boundary resume starts next segment")
+    Assert(TestPlaybackCount = count + 1 && SpeechPendingIndex, "Boundary resume starts next segment")
     StopSpeech()
 
     StartTestSpeech()
     CompleteTestChunk()
     CompleteTestChunk()
-    playingPath := SpeechSession.PlayingChunk.AudioPath
+    playingPath := SpeechSession.AudioPaths[SpeechSession.CurrentIndex]
     TestPlaybackMode := "stopped"
     count := TestPlaybackCount
     ToggleSpeechPause()
@@ -1338,7 +1390,7 @@ TestSpeechPause()
     AssertSpeechState(true)
     Assert(FileExist(playingPath), "Pause at completed segment retains queue until resumed")
     ToggleSpeechPause()
-    Assert(!FileExist(playingPath) && TestPlaybackCount = count + 1, "Resume advances completed segment exactly once")
+    Assert(SpeechSession.CurrentIndex = 2 && TestPlaybackCount = count + 1, "Resume advances completed segment exactly once")
     StopSpeech()
 
     StartTestSpeech(20)
@@ -1353,7 +1405,7 @@ TestSpeechPause()
     StartTestSpeech(20)
     ToggleSpeechPause()
     CompleteTestChunk()
-    readyPath := SpeechSession.ReadyChunk.AudioPath
+    readyPath := SpeechSession.AudioPaths[1]
     StartEdgeSpeech("replacement", "en-US-JennyNeural")
     AssertSpeechState()
     Assert(!FileExist(readyPath), "Replacement clears paused audio")
@@ -1363,7 +1415,7 @@ TestSpeechPause()
     {
         StartTestSpeech()
         CompleteTestChunk()
-        playingPath := SpeechSession.PlayingChunk.AudioPath
+        playingPath := SpeechSession.AudioPaths[SpeechSession.CurrentIndex]
         if failedCommand = "resume "
             ToggleSpeechPause()
         TestMciErrorCommand := failedCommand
@@ -1372,6 +1424,58 @@ TestSpeechPause()
         AssertSpeechState(false, false)
         Assert(TestNotifications.Length = 1 && !FileExist(playingPath), "Pause or resume failure reports error and cleans audio")
     }
+}
+
+TestSpeechNavigation()
+{
+    global SpeechSession, SpeechPendingIndex, SpeechAudioPath, SpeechWorkerRequestPath
+    global SpeechMciAlias, TestWorkerStops, TestPlaybackCount
+    StartTestSpeech()
+    pendingPath := SpeechAudioPath
+    FileAppend("partial", pendingPath)
+    ChangeSpeechChunk(-1)
+    Assert(SpeechPendingIndex = 1, "Previous at the beginning keeps the request")
+    ChangeSpeechChunk(1)
+    Assert(!FileExist(pendingPath) && SpeechPendingIndex = 2, "Skipping cancels unfinished audio")
+    ChangeSpeechChunk(1)
+    ChangeSpeechChunk(1)
+    request := StrSplit(FileRead(SpeechWorkerRequestPath, "UTF-8"), "`n")
+    Assert(SpeechSession.CurrentIndex = 3 && SpeechPendingIndex = 3
+        && request[1] = Base64EncodeUtf8(SpeechSession.Chunks[3]), "Rapid skips request only the selected segment")
+    ToggleSpeechPause()
+    count := TestPlaybackCount
+    CompleteTestChunk()
+    lastPath := SpeechSession.AudioPaths[3]
+    ChangeSpeechChunk(-1)
+    Assert(SpeechSession.Paused && SpeechSession.CurrentIndex = 2 && SpeechMciAlias = ""
+        && TestPlaybackCount = count, "Selecting a segment while paused stays silent")
+    ToggleSpeechPause()
+    CompleteTestChunk()
+    secondPath := SpeechSession.AudioPaths[2]
+    Assert(!SpeechPendingIndex && TestPlaybackCount = count + 1, "Resume plays the selection and reuses cached lookahead")
+    ChangeSpeechChunk(1)
+    ChangeSpeechChunk(-1)
+    Assert(SpeechSession.CurrentIndex = 2 && TestPlaybackCount = count + 3 && !SpeechPendingIndex,
+        "Both directions replay cached audio immediately")
+    FinishTestPlayback()
+    Assert(SpeechSession.CurrentIndex = 3 && TestPlaybackCount = count + 4, "Automatic playback follows the new selection")
+    FinishTestPlayback()
+    Assert(!SpeechBusy && !FileExist(lastPath) && !FileExist(secondPath), "Navigation cache cleared after completion")
+
+    StartTestSpeech()
+    CompleteTestChunk()
+    stops := TestWorkerStops
+    ChangeSpeechChunk(1)
+    Assert(SpeechPendingIndex = 2 && TestWorkerStops = stops && SpeechMciAlias = "",
+        "Skipping to an in-flight prefetch keeps that request")
+    CompleteTestChunk()
+    Assert(SpeechSession.CurrentIndex = 2 && SpeechMciAlias != "", "Prefetched target starts when ready")
+    ChangeSpeechChunk(-1)
+    Assert(SpeechSession.CurrentIndex = 1 && SpeechMciAlias != "" && !SpeechPendingIndex,
+        "Returning to the first segment cancels obsolete prefetch")
+    StopSpeech()
+    ChangeSpeechChunk(1)
+    Assert(!SpeechBusy, "An idle skip cannot start playback")
 }
 
 DispatchSpeechMenu(label)
@@ -1399,6 +1503,7 @@ TestResultSpeechControls()
         Assert(ResultView.Expanded && ResultView.SourceEdit.Value == A_Clipboard, "Paste expands source")
         RenderTranslationResult("Unicode <b>原文</b> & " Chr(0x1F642))
         Assert(ResultEdit.Value == "Unicode <b>原文</b> & " Chr(0x1F642), "Unicode text stays literal")
+        TestTranslationSpeechNavigation()
         TestTranslationWindowActivation()
         TestTranslationInputKeys()
         TestTranslationActionAndSwap()
@@ -1413,6 +1518,30 @@ TestResultSpeechControls()
             ResultGui.Destroy()
         ResultGui := 0, ResultView := 0, ResultEdit := 0, ResultCopyButton := 0
         ResultSpeakButton := {Text: "朗读译文"}
+    }
+}
+
+TestTranslationSpeechNavigation()
+{
+    global ResultGui, ResultView, ResultEdit, SpeechSession
+    for pane in [[ResultView.SourceEdit, "saySource"], [ResultEdit, "sayResult"]] {
+        original := pane[1].Value
+        try {
+            pane[1].Value := RepeatText("字", 900)
+            HandleTranslationTextChange(pane[1])
+            DispatchInputButton(ResultGui.Element(pane[2]))
+            Assert(ResultGui.Element("chunkNavigation").Visible, "Show navigation for the active translation pane")
+            DispatchInputButton(ResultGui.Element("nextChunk"))
+            DispatchInputButton(ResultGui.Element("nextChunk"))
+            Assert(ResultGui.Element("chunkPosition").Text = "3 / 3" && !ResultGui.Element("nextChunk").Enabled,
+                "Translation window navigation stops at the last segment")
+            DispatchInputButton(ResultGui.Element("previousChunk"))
+            Assert(SpeechSession.CurrentIndex = 2, "Translation window can go back")
+        } finally {
+            StopSpeech()
+            pane[1].Value := original
+            HandleTranslationTextChange(pane[1])
+        }
     }
 }
 
@@ -1546,6 +1675,7 @@ TestTranslationAlongsideSpeech()
         TestInputError := ""
         Critical "Off"
         SpeakText(false)
+        InspectTestInput()
         Critical
         Assert(TestInputError = "", TestInputError)
         Assert(!IsObject(ActiveInputDialog), "Coexistence test closes speech input")
@@ -1874,12 +2004,12 @@ TestTranslationEditingAndSpeech()
 
 TestFailuresAndCancellation()
 {
-    global SpeechSession, SpeechBusy, SpeechSynthesisPending, SpeechStartedAt
+    global SpeechSession, SpeechBusy, SpeechPendingIndex, SpeechStartedAt
     global SpeechWorkerProcessId, SpeechWorkerRequestPath, SpeechAudioPath
     global TestWorkerStops, TestPlaybackError, TestNotifications, TestConsent
     StartTestSpeech()
     CompleteTestChunk()
-    playingPath := SpeechSession.PlayingChunk.AudioPath
+    playingPath := SpeechSession.AudioPaths[SpeechSession.CurrentIndex]
     pendingPath := SpeechAudioPath
     FileAppend("partial", pendingPath)
     stopsBefore := TestWorkerStops
@@ -1892,15 +2022,15 @@ TestFailuresAndCancellation()
 
     StartTestSpeech()
     CompleteTestChunk()
-    playingPath := SpeechSession.PlayingChunk.AudioPath
+    playingPath := SpeechSession.AudioPaths[SpeechSession.CurrentIndex]
     CompleteTestChunk()
-    readyPath := SpeechSession.ReadyChunk.AudioPath
+    readyPath := SpeechSession.AudioPaths[2]
     StopSpeech()
     Assert(!FileExist(playingPath) && !FileExist(readyPath), "Stop clears ready and playing audio")
 
     StartTestSpeech()
     CompleteTestChunk()
-    playingPath := SpeechSession.PlayingChunk.AudioPath
+    playingPath := SpeechSession.AudioPaths[SpeechSession.CurrentIndex]
     CompleteTestChunk("partial", "Synthetic failure")
     Assert(!SpeechBusy && !FileExist(playingPath), "Prefetch failure stops playback")
     Assert(TestNotifications.Length = 1, "Synthesis failure notification")
@@ -1934,18 +2064,21 @@ TestFailuresAndCancellation()
     StartTestSpeech()
     CompleteTestChunk()
     CompleteTestChunk()
-    SpeechWorkerRequestPath := TestDirectory . "\missing\request"
-    FinishTestPlayback()
+    savedRequestPath := SpeechWorkerRequestPath
+    try {
+        SpeechWorkerRequestPath := TestDirectory . "\missing\request"
+        FinishTestPlayback()
+    } finally SpeechWorkerRequestPath := savedRequestPath
     Assert(!SpeechBusy && TestNotifications.Length = 1, "Request submission failure cleanup")
 
     TestConsent := false
     StartEdgeSpeech("No consent.", "en-US-JennyNeural")
-    Assert(!SpeechBusy && !SpeechSynthesisPending, "Consent respected")
+    Assert(!SpeechBusy && !SpeechPendingIndex, "Consent respected")
     TestConsent := true
 
     StartTestSpeech()
     CompleteTestChunk()
-    playingPath := SpeechSession.PlayingChunk.AudioPath
+    playingPath := SpeechSession.AudioPaths[SpeechSession.CurrentIndex]
     commandId := DllCall("GetMenuItemID", "Ptr", A_TrayMenu.Handle,
         "Int", MenuItemPosition(A_TrayMenu, "停止朗读"), "UInt")
     Assert(DllCall("PostMessageW", "Ptr", A_ScriptHwnd, "UInt", 0x111,
@@ -2025,6 +2158,8 @@ EnsureOnlineServicesConsent()
 EnsureSpeechWorker(*)
 {
     global SpeechWorkerProcessId, SpeechWorkerRequestPath, TestDirectory
+    if SpeechWorkerProcessId
+        return true
     SpeechWorkerProcessId := DllCall("GetCurrentProcessId", "UInt")
     SpeechWorkerRequestPath := TestDirectory . "\request"
     return true
@@ -2064,10 +2199,10 @@ MciSend(command)
     return 0
 }
 
-MciGetMode(alias)
+MciGetStatus(alias, item)
 {
-    global TestPlaybackMode
-    return TestPlaybackMode
+    global TestPlaybackMode, TestPlaybackPosition
+    return item = "position" ? TestPlaybackPosition : TestPlaybackMode
 }
 
 GetMciErrorMessage(code)

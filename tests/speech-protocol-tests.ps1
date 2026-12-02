@@ -52,6 +52,14 @@ try {
     Assert ($script:capturedUri -match '&Sec-MS-GEC=[0-9A-F]{16}-[0-9A-F]{64}&') 'Wrong token format'
     Assert ($userAgent.Contains('Edg/' + $edgeVersion.Split('.')[0] + '.0.0.0')) 'User-Agent does not match protocol version'
     Assert ($script:capturedConfig.Contains('audio-24khz-48kbitrate-mono-mp3')) 'Audio format changed'
+    Assert ($script:capturedConfig.Contains('"wordBoundaryEnabled":"true"')) 'Word timings must be requested'
+    $words = [Collections.Generic.List[string]]::new()
+    $cursor = 0
+    $word = [string][char]0x4F60 + [char]0x597D
+    $fixture = [char]::ConvertFromUtf32(0x1F642) + " $word`n$word &"
+    $boundaries = '{"Metadata":[{"Type":"WordBoundary","Data":{"Offset":500000,"text":{"Text":"\u4f60\u597d"}}},{"Type":"WordBoundary","Data":{"Offset":2500000,"text":{"Text":"\u4f60\u597d"}}},{"Type":"WordBoundary","Data":{"Offset":4000000,"text":{"Text":"&amp;"}}}]}'
+    Add-EdgeWordTimings $boundaries $fixture ([ref]$cursor) $words
+    Assert (($words -join ',') -eq '50 3 2,250 6 2,400 9 1') 'Word timings must retain UTF-16 offsets across repeated words and newlines'
     Write-Output 'PASS: handshake protocol version, token, User-Agent and audio configuration'
 }
 finally { $parentProcess.Dispose() }

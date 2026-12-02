@@ -46,6 +46,10 @@ try {
         if (-not (Test-Path -LiteralPath $donePath) -or (Get-Item -LiteralPath $audioPath).Length -eq 0) {
             throw 'Speech worker did not finish with nonempty audio.'
         }
+        $cues = [IO.File]::ReadAllLines($donePath)
+        if ($cues.Count -lt 2 -or $cues[0] -notmatch '^\d+ 0 4$' -or $cues[1] -notmatch '^\d+ 5 2$') {
+            throw "Missing word timings for 'This is' at $rate."
+        }
         if ($index -eq 0) { $connection = $script:edgeConnection }
         elseif (-not [Object]::ReferenceEquals($connection, $script:edgeConnection)) {
             throw 'Speech connection was not reused for the next segment.'
@@ -82,6 +86,17 @@ try {
         }
         finally { $null = Invoke-Mci 'close YiDuSpeechSmoke' }
     }
+    $sample = ConvertFrom-Json '"\u4f60\u597d\u4e16\u754c\u3002\n\u518d\u8bfb\u4e00\u6b21\u3002"'
+    Invoke-EdgeSpeechRequest $sample 'zh-CN-XiaoyiNeural' $audioPath $errorPath $donePath
+    if (Test-Path -LiteralPath $errorPath) { throw ([IO.File]::ReadAllText($errorPath)) }
+    $spoken = foreach ($cue in [IO.File]::ReadAllLines($donePath)) {
+        if ($cue -notmatch '^(\d+) (\d+) (\d+)$') { throw 'Invalid Chinese word timing' }
+        $sample.Substring([int]$Matches[2], [int]$Matches[3])
+    }
+    if ((($spoken -join '') -replace '[\s\p{P}]') -ne ($sample -replace '[\s\p{P}]')) {
+        throw 'Chinese word timings did not cover both lines'
+    }
+    Write-Output 'PASS: live Chinese word timings across lines'
 }
 finally {
     Close-EdgeSpeechConnection

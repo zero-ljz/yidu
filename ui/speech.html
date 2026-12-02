@@ -4,7 +4,13 @@
 <main class="workspace">
   <div class="pane-head"><h2>朗读文本</h2></div>
   <textarea id="input" novalue="输入或粘贴要朗读的文字…"></textarea>
+  <textarea id="reading" aria-label="正在朗读的文本" readonly hidden></textarea>
 </main>
-<footer><button id="pin" class="quiet" data-action="pin">钉住</button><div class="spacer"></div>
+<footer><button id="pin" class="quiet" data-action="pin">钉住</button>
+  <div id="chunkNavigation" hidden>
+    <button id="previousChunk" class="tool" data-icon="previous" data-action="previousChunk">上一段</button>
+    <span id="chunkPosition" title="当前段 / 总段数"></span>
+    <button id="nextChunk" class="tool" data-icon="next" data-action="nextChunk">下一段</button>
+  </div><div class="spacer"></div>
   <button id="secondary" data-action="secondary">关闭</button><button id="submit" class="primary" data-action="submit">朗读</button>
 </footer>

@@ -19,6 +19,13 @@ document.on("^popuprequest", event => {
   }
 });
 
+document.on("^popupdismissed", event => {
+  // Sciter can leave keyboard focus on the dismissed edit menu.
+  if (event.target.tag === "textarea" && event.source?.tag === "menu" && Window.this.focus === event.source) {
+    Window.this.focus = event.target;
+  }
+});
+
 function setIconLabel(el, label) {
   const states = {"展开原文": "expand", "暂停": "pause", "继续": "play", "已复制": "done"};
   el.setAttribute("aria-label", label);
