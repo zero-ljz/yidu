@@ -1,8 +1,33 @@
 <main class="workspace">
-  <textarea id="text" aria-label="取字结果" novalue="此处没有可读取的文字" readonly></textarea>
+  <textarea id="text" aria-label="取字结果" novalue="此处没有可读取的文字" maxlength="2147483647" readonly></textarea>
 </main>
 <footer><button id="scope" class="quiet" data-action="scope" hidden>查看全文</button><div class="spacer"></div>
   <button data-action="close">关闭</button>
   <button id="translate" data-action="translate">翻译</button><button id="speak" data-action="speak">朗读</button>
   <button id="copy" class="primary" data-action="copy">复制全部</button>
 </footer>
+<textarea id="textMeasure" aria-hidden="true" tabindex="-1" maxlength="2147483647" readonly></textarea>
+<script>
+globalThis.screenTextSize = function(maxWidth) {
+  const output = document.$("#text");
+  const measure = document.$("#textMeasure");
+  const footer = document.$("footer");
+  measure.value = output.value || output.getAttribute("novalue");
+  // The spacer adds one gap for each visible button, even when it has no width.
+  const toolbarWidth = Math.ceil(footer.$$("button:not([hidden])").reduce(
+    (total, button) => total + button.state.box("width", "border", "parent") + 8, 32));
+  measure.style.whiteSpace = "pre";
+  measure.style.wordWrap = "normal";
+  // Include the workspace insets, editor border and 16dip of room at the line end.
+  const textWidth = Math.ceil(measure.scrollWidth) + 32 + 2 + 16;
+  const width = Math.min(+maxWidth, Math.max(toolbarWidth, Math.min(720, textWidth)));
+  measure.style.width = Math.max(1, width - 32) + "dip";
+  measure.style.whiteSpace = "pre-wrap";
+  measure.style.wordWrap = "break-word";
+  const editorHeight = Math.max(42, Math.min(420, Math.ceil(measure.scrollHeight) + 2));
+  const toolbarHeight = footer.state.contentHeight(Math.max(1, width - 32)) + 19;
+  const height = 28 + editorHeight + toolbarHeight;
+  measure.value = "";
+  return [width, Math.ceil(height), toolbarWidth].join(",");
+};
+</script>

@@ -429,8 +429,11 @@ TestScreenTextCapture()
         WaitForScreenTextCapture(previousCapture)
         Assert(ScreenTextGui = firstWindow && output.Value == "编辑框内容 Beta", "Mouse shortcut reads the pointed line: " output.Value)
         Assert(ScreenTextGui.Element("scope").Visible && !ScreenTextGui.Capture.HasOwnProp("FullText"), "Full text is loaded on demand")
+        ScreenTextGui.GetClientPos(, , , &lineHeight)
         DispatchInputButton(ScreenTextGui.Element("scope"))
         Assert(output.Value == "First line`n编辑框内容 Beta`nLast line", "Expand reads the complete document: " output.Value)
+        ScreenTextGui.GetClientPos(, , , &expandedHeight)
+        Assert(expandedHeight > lineHeight, "Expand fits the additional lines")
         output.Select(17, 21)
         selected := SubStr(output.Value, 18, 4)
         TestConsent := false
@@ -455,6 +458,7 @@ TestScreenTextCapture()
         StopSpeech()
         Assert(A_Clipboard == "取字测试 Alpha", "Direct actions preserve clipboard")
         ScreenTextGui.GetClientPos(, , , &normalHeight)
+        Assert(normalHeight = lineHeight, "Collapse restores the single-line height")
         normalTextHeight := RenderedPaneHeight(output)
         WinMaximize(ScreenTextGui)
         ScreenTextGui.GetClientPos(, , , &maxHeight)
@@ -477,6 +481,7 @@ TestScreenTextCapture()
             "Protected field clears previous content and disables copying")
         ScreenTextGui.Dispatch("close")
         Assert(!IsObject(ScreenTextGui), "Close releases the screen text window")
+        TestScreenTextWindowLayout()
         FileAppend("PASS: mouse shortcut, screen text line and full document, selection actions, consent and maximize/restore`n", "*")
     } finally {
         if IsObject(ScreenTextGui)
@@ -485,6 +490,59 @@ TestScreenTextCapture()
             ProcessClose(pid)
         DllCall("SetPhysicalCursorPos", "Int", NumGet(cursor, "Int"), "Int", NumGet(cursor, 4, "Int"))
         A_Clipboard := saved
+    }
+}
+
+TestScreenTextWindowLayout()
+{
+    global ShowResultAtMouse, ScreenTextGui
+    previous := ShowResultAtMouse
+    try {
+        ShowResultAtMouse := true
+        MonitorGetWorkArea(MonitorGetPrimary(), &left, &top, &right, &bottom)
+        topLeft := (top << 32) | (left & 0xffffffff)
+        bottomRight := ((bottom - 1) << 32) | ((right - 1) & 0xffffffff)
+        short := {Text: "短句", ReadFullText: 0}
+        ShowScreenText(short, topLeft)
+        GetPhysicalWindowRect(ScreenTextGui.Hwnd, &x, &y, &shortWidth, &shortHeight)
+        gap := Round(12 * A_ScreenDPI / 96)
+        Assert(x = left + gap && y = top + gap, "New capture opens beside the capture point")
+
+        sentence := "Some real life applications that use Sciter core engine for their UI – HTML/CSS under the hood."
+        for sample in [sentence, sentence " " sentence, sentence "`n"] {
+            ShowScreenText({Text: sample, ReadFullText: 0}, topLeft)
+            ScreenTextGui.RefreshView()
+            expr := "String((el => el.clientHeight - el.scrollHeight)(document.$('#text')))"
+            result := Buffer(16, 0)
+            try {
+                Assert(DllCall(Sciter.Fn(18), "Ptr", ScreenTextGui.View, "Str", expr, "UInt", StrLen(expr),
+                    "Ptr", result), "Measure the rendered text area")
+                spare := Number(Sciter.ReadString(result))
+                Assert(spare >= 0 && spare < 8, "Text fits without clipping or a spare line")
+            } finally DllCall(Sciter.Fn(130), "Ptr", result)
+            if sample = sentence && right - left >= 740 * A_ScreenDPI / 96 {
+                GetPhysicalWindowRect(ScreenTextGui.Hwnd, , , , &height)
+                Assert(height = shortHeight, "The final word fits on the first line")
+            }
+        }
+
+        longText := RepeatText("abcdefgh", 1200)
+        ShowScreenText({Text: longText, ReadFullText: 0}, bottomRight)
+        GetPhysicalWindowRect(ScreenTextGui.Hwnd, &x, &y, &width, &height)
+        Assert(x >= left && y >= top && x + width = right - 1 - gap && y + height = bottom - 1 - gap,
+            "Repeat capture near the bottom right flips both axes inside the work area")
+        Assert(width > shortWidth && height > 2 * shortHeight && ScreenTextGui.Element("text").Value == longText,
+            "An unbroken line wraps and grows the window while retaining the full text")
+
+        ShowResultAtMouse := false
+        ShowScreenText(short, topLeft)
+        GetPhysicalWindowRect(ScreenTextGui.Hwnd, &newX, &newY, &width, &height)
+        Assert(newX = x && newY = y && width = shortWidth && height = shortHeight,
+            "With mouse placement off, a shorter capture shrinks in place")
+    } finally {
+        ShowResultAtMouse := previous
+        if IsObject(ScreenTextGui)
+            CloseScreenText(ScreenTextGui)
     }
 }
 

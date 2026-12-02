@@ -87,9 +87,11 @@ textarea:empty { color: var(secondary); }
 footer { border-top: 1dip solid var(divider); padding: 9dip 16dip; border-spacing: 8dip; }
 footer > button:not(.quiet) { min-width: 76dip; }
 footer > button.quiet { padding: 0 8dip; }
+#screen-text footer { flow: horizontal-wrap; width: *; }
 #screen-text footer > button { min-width: 0; }
 #screen-text .workspace { min-height: 0; overflow: hidden; padding-top: 16dip; }
-#screen-text textarea { box-sizing: border-box; min-height: 40dip; }
+#screen-text textarea { box-sizing: border-box; min-height: 40dip; word-wrap: break-word; }
+#textMeasure { position: absolute; visibility: hidden; left: 0; top: 0; height: 1dip; overflow: hidden; }
 
 /* Pivot navigation, with a selection marker independent of keyboard focus. */
 .tabs { margin: 8dip 16dip 0; border-spacing: 6dip; }

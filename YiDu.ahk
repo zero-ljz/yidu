@@ -2372,29 +2372,10 @@ PositionResultWindowAtMouse()
             &workBottom
         )
 
-        gap := 12
-        targetX := mouseX + gap
-        targetY := mouseY + gap
-
-        if targetX + windowWidth > workRight
-            targetX := mouseX - windowWidth - gap
-
-        if targetY + windowHeight > workBottom
-            targetY := mouseY - windowHeight - gap
-
-        maxX := workRight - windowWidth
-        maxY := workBottom - windowHeight
-        targetX := maxX < workLeft
-            ? workLeft
-            : Min(Max(targetX, workLeft), maxX)
-        targetY := maxY < workTop
-            ? workTop
-            : Min(Max(targetY, workTop), maxY)
-
         MoveWindowPhysical(
             ResultGui.Hwnd,
-            targetX,
-            targetY
+            WindowPositionNearPointer(mouseX, windowWidth, workLeft, workRight, 12),
+            WindowPositionNearPointer(mouseY, windowHeight, workTop, workBottom, 12)
         )
     }
 }
@@ -2424,6 +2405,14 @@ GetPhysicalWindowRect(
     height := bottom - top
 }
 
+
+WindowPositionNearPointer(pointer, size, lower, upper, gap)
+{
+    position := pointer + gap
+    if position + size > upper
+        position := pointer - gap - size
+    return Max(lower, Min(position, upper - size))
+}
 
 MoveWindowPhysical(hwnd, x, y)
 {
