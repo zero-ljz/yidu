@@ -1546,7 +1546,7 @@ CloseInactiveResultWindow(hwnd)
 {
     global ResultGui, ResultPinned
 
-    if !IsObject(ResultGui) || ResultGui.Hwnd != hwnd || ResultPinned
+    if !IsObject(ResultGui) || ResultGui.Hwnd != hwnd || ResultPinned || DllCall("IsZoomed", "Ptr", hwnd)
         return
 
     activeHwnd := WinExist("A")
@@ -2566,7 +2566,9 @@ OpenTranslationWindow(sourceText := "")
     FitTranslationWindow()
     if DllCall("user32\IsIconic", "Ptr", ResultGui.Hwnd)
         WinRestore("ahk_id " . ResultGui.Hwnd)
-    ResultGui.Show(sourceText = "" && !ResultPinned ? "Center" : "")
+    ; Centering a maximized GUI overwrites its normal placement with the maximized bounds.
+    center := sourceText = "" && !ResultPinned && !DllCall("IsZoomed", "Ptr", ResultGui.Hwnd)
+    ResultGui.Show(center ? "Center" : "")
     if sourceText != "" && !wasVisible && ShowResultAtMouse
         PositionResultWindowAtMouse()
     WinActivate("ahk_id " . ResultGui.Hwnd)

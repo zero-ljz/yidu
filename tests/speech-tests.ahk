@@ -1240,8 +1240,15 @@ TestFirstTranslationMaximize(window)
         "Observe translation footer paint")
     finally DllCall(Sciter.Fn(130), "Ptr", result)
 
-    window.GetClientPos(, , &normalWidth, &normalHeight)
+    GetPhysicalWindowRect(window.Hwnd, &startX, &startY)
+    other := Gui(, "Translation focus test")
     try {
+        if MonitorGetCount() > 1 {
+            MonitorGetWorkArea(MonitorGetPrimary() = 1 ? 2 : 1, &left, &top)
+            WinMove(left + 32, top + 32, , , window)
+        }
+        GetPhysicalWindowRect(window.Hwnd, &normalX, &normalY, &normalWidth, &normalHeight)
+        monitor := DllCall("MonitorFromWindow", "Ptr", window.Hwnd, "UInt", 2, "Ptr")
         ; The system command returns synchronously, without WinMaximize's post-command delay.
         DllCall("SendMessageW", "Ptr", window.Hwnd, "UInt", 0x0112, "UPtr", 0xF030, "Ptr", 0, "Ptr")
         rect := Buffer(16)
@@ -1249,9 +1256,31 @@ TestFirstTranslationMaximize(window)
         expected := NumGet(rect, 8, "Int") "," NumGet(rect, 12, "Int")
         Assert(DllCall("IsZoomed", "Ptr", window.Hwnd) && window.Call("paintedFooterBounds") = expected,
             "First maximize paints the footer at the new bottom-right corner")
-    } finally WinRestore(window)
-    window.GetClientPos(, , &width, &height)
-    Assert(width = normalWidth && height = normalHeight, "Restore retains the original translation window size")
+        other.Show("w160 h80")
+        Assert(WinWaitActive(other, , 2), "Another window takes focus")
+        CloseInactiveResultWindow(window.Hwnd)
+        Assert(DllCall("IsWindowVisible", "Ptr", window.Hwnd), "Maximized translation stays visible on focus loss")
+        window.Dispatch("close")
+        Assert(!DllCall("IsWindowVisible", "Ptr", window.Hwnd), "Explicit close hides the maximized translation")
+        TranslateFromTray()
+        Assert(DllCall("IsWindowVisible", "Ptr", window.Hwnd) && DllCall("IsZoomed", "Ptr", window.Hwnd)
+            && DllCall("MonitorFromWindow", "Ptr", window.Hwnd, "UInt", 2, "Ptr") = monitor,
+            "Tray reopens the maximized translation on its original monitor")
+        WinRestore(window)
+        GetPhysicalWindowRect(window.Hwnd, &x, &y, &width, &height)
+        Assert(x = normalX && y = normalY && width = normalWidth && height = normalHeight,
+            "Restore retains the original translation window position and size")
+        other.Show()
+        Assert(WinWaitActive(other, , 2), "Another window takes focus after restore")
+        CloseInactiveResultWindow(window.Hwnd)
+        Assert(!DllCall("IsWindowVisible", "Ptr", window.Hwnd), "Restored unpinned translation hides on focus loss")
+    } finally {
+        other.Destroy()
+        if DllCall("IsZoomed", "Ptr", window.Hwnd)
+            WinRestore(window)
+        WinMove(startX, startY, , , window)
+        window.Show()
+    }
 }
 
 RenderedPaneHeight(edit)
