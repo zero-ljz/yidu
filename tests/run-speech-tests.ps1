@@ -46,7 +46,7 @@ try {
     $translationLanguages = Get-SourceBlock "`nGetTranslationTargetLanguage(" "`nStartTranslationRequest("
     $translationRequests = Get-SourceBlock "`nBuildTranslationRequest(" "`nShowTranslationResult("
     $jsonParser = $source.Substring($source.IndexOf("`nclass JsonParser"))
-    $resultDisplay = Get-SourceBlock "`nShowTranslationResult(" "`nPositionResultWindowAtMouse("
+    $resultDisplay = Get-SourceBlock "`nShowTranslationResult(" "`nShowTranslationError("
     $resultDisplay = $resultDisplay.Replace('ShowTranslationResult(translatedText, pending := false, editable := true)',
         'RenderTranslationResult(translatedText, pending := false, editable := true)')
     $translationEvents = Get-SourceBlock "`nRetryCurrentTranslationChunk()`n" "`nBuildTranslationRequest("
@@ -55,7 +55,6 @@ try {
     $resultCreate = Get-SourceBlock "`nCreateResultWindow()`n" "`nHideResultWindow(*)`n"
     $resultCommands = Get-SourceBlock "`nCopyCurrentTranslation(*)`n" "`nStartEdgeSpeech("
 
-    $windowRect = Get-SourceBlock "`nGetPhysicalWindowRect(" "`nMoveWindowPhysical("
     $appearance = Get-SourceBlock "`nGetEffectiveColorTheme()`n" "`nclass JsonParser"
     $settingsModule = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '..\settings\Settings.ahk')).Replace("`r`n", "`n")
     $restartStart = $settingsModule.IndexOf("`nOfferSettingsRestart(runAsAdmin)`n{")
@@ -68,6 +67,7 @@ try {
         '#Include ' + (Join-Path $PSScriptRoot '..\speech\EdgeSpeechToken.ahk') + "`n" +
         '#Include ' + (Join-Path $PSScriptRoot '..\settings\Hotkeys.ahk') + "`n" +
         '#Include ' + (Join-Path $PSScriptRoot '..\ui\Sciter.ahk') + "`n" +
+        '#Include ' + (Join-Path $PSScriptRoot '..\ui\ResultWindowPlacement.ahk') + "`n" +
         '#Include ' + (Join-Path $PSScriptRoot '..\screen\ScreenText.ahk') + "`n" +
         'Sciter.Directory := "' + (Resolve-Path (Join-Path $PSScriptRoot '..\ui')).Path + '"' + "`n" +
         $settingsModule + "`n" +
@@ -76,13 +76,15 @@ try {
         $resultPositionAction + $privacyActions + $startup + $inputFunctions +
         $inputEvents + $translationEntry + $speakText + $translationLanguages + $translationRequests + $jsonParser + $translationStart + $translationEvents + $hideResult +
         $resultCreate + $resultDisplay + $resultCommands +
-        $windowRect + $appearance, [Text.UTF8Encoding]::new($true))
+        $appearance, [Text.UTF8Encoding]::new($true))
 
     & $AutoHotkeyPath /ErrorStdOut /iLib (Join-Path $testDirectory 'includes.txt') (Join-Path $PSScriptRoot '..\YiDu.ahk') | Write-Output
     if ($LASTEXITCODE -ne 0) { throw 'AutoHotkey source validation failed.' }
     $exitErrors = & $AutoHotkeyPath /ErrorStdOut $testPath $testDirectory --test-exit | Out-String
     if ($LASTEXITCODE -ne 0 -or $exitErrors.Trim()) { throw "Window shutdown failed. $exitErrors" }
     Write-Output 'PASS: exiting with the translation window open'
+    & $AutoHotkeyPath /ErrorStdOut $testPath $testDirectory --test-placement | Write-Output
+    if ($LASTEXITCODE -ne 0) { throw 'Result window placement tests failed.' }
     & $AutoHotkeyPath /ErrorStdOut $testPath $testDirectory | Write-Output
     if ($LASTEXITCODE -ne 0) { throw 'Speech tests failed.' }
 

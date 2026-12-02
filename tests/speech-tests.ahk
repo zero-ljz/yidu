@@ -69,6 +69,11 @@ if A_Args.Length > 1 && A_Args[2] = "--test-exit" {
 OnError((err, *) => (FileAppend("FAIL: " err.Message " " err.Stack Chr(10), "*"), ExitApp(1)))
 DetectHiddenWindows(true)
 
+if A_Args.Length > 1 && A_Args[2] = "--test-placement" {
+    Critical
+    TestResultWindowPlacement()
+    ExitApp()
+}
 
 ; Keep timer callbacks out of deterministic state-transition checks.
 Critical
@@ -409,18 +414,87 @@ DelayScreenTextCaption(button, *) {
     return 1
 }
 
+SetTestCursorPosition(x, y) {
+    previous := DllCall("SetThreadDpiAwarenessContext", "Ptr", -3, "Ptr")
+    try {
+        if !DllCall("SetCursorPos", "Int", x, "Int", y)
+            throw OSError()
+    } finally DllCall("SetThreadDpiAwarenessContext", "Ptr", previous)
+}
+
+TestResultWindowPlacement() {
+    global ScreenTextGui, ResultGui, ShowResultAtMouse, TestSelectedText, TestTranslationTransport
+    saved := GetPhysicalCursorPoint()
+    TestSelectedText := "Monitor placement test"
+    TestTranslationTransport := TestTranslationHttp()
+    try {
+        Loop MonitorGetCount() {
+            previous := DllCall("SetThreadDpiAwarenessContext", "Ptr", -3, "Ptr")
+            try {
+                MonitorGetWorkArea(A_Index, &left, &top, &right, &bottom)
+                monitor := DllCall("MonitorFromPoint", "Int64", (top << 32) | (left & 0xffffffff), "UInt", 2, "Ptr")
+                DllCall("Shcore\GetDpiForMonitor", "Ptr", monitor, "Int", 0, "UInt*", &dpi := 0, "UInt*", &dpiY := 0, "HRESULT")
+            } finally DllCall("SetThreadDpiAwarenessContext", "Ptr", previous)
+            gap := Round(12 * dpi / 96)
+            SetTestCursorPosition(left + 1, top + 1)
+            point := GetPhysicalCursorPoint()
+            Assert(point = (((top + 1) << 32) | ((left + 1) & 0xffffffff)), "Read physical pointer on each monitor")
+            ShowScreenText({Text: "short", ReadFullText: 0}, point)
+            TranslateText(true)
+            for window in [ScreenTextGui, ResultGui] {
+                GetPhysicalWindowRect(window.Hwnd, &x, &y)
+                Assert(x = left + 1 + gap && y = top + 1 + gap, "Place " window.Title " beside the trigger on each monitor")
+            }
+
+            point := ((bottom - 1) << 32) | ((right - 1) & 0xffffffff)
+            ShowScreenText({Text: RepeatText("long sample ", 400), ReadFullText: 0}, point)
+            GetPhysicalWindowRect(ScreenTextGui.Hwnd, &x, &y, &width, &height)
+            Assert(x >= left && y >= top && x + width = right - 1 - gap && y + height = bottom - 1 - gap,
+                "Fit long capture above and left of the pointer on each monitor")
+            OpenTranslationWindow(TestSelectedText, point)
+            RenderTranslationResult(RepeatText("translated text ", 400))
+            GetPhysicalWindowRect(ResultGui.Hwnd, &x, &y, &width, &height)
+            Assert(x >= left && y >= top && x + width <= right && y + height <= bottom,
+                "Growing translation stays in the work area of the original selection")
+            OpenTranslationWindow("", point)
+            GetPhysicalWindowRect(ResultGui.Hwnd, &x, &y, &width, &height)
+            Assert(Abs(2 * x + width - left - right) <= 1 && Abs(2 * y + height - top - bottom) <= 1,
+                "Center the translation draft on the trigger monitor")
+            CloseScreenText(ScreenTextGui)
+            ShowResultAtMouse := false
+            ShowScreenText({Text: "short", ReadFullText: 0}, point)
+            GetPhysicalWindowRect(ScreenTextGui.Hwnd, &x, &y, &width, &height)
+            Assert(Abs(2 * x + width - left - right) <= 1 && Abs(2 * y + height - top - bottom) <= 1,
+                "Center a new capture on its monitor when mouse placement is off")
+            ShowResultAtMouse := true
+        }
+        FileAppend("PASS: result window placement on " MonitorGetCount() " monitor(s)`n", "*")
+    } finally {
+        SetTestCursorPosition((saved << 32) >> 32, saved >> 32)
+        if IsObject(ScreenTextGui)
+            CloseScreenText(ScreenTextGui)
+        if IsObject(ResultGui)
+            HideResultWindow()
+    }
+}
+
 TestScreenTextCapture()
 {
     global ScreenTextGui, CONFIG
     global TestConsent, TestTranslationTransport, ActiveTranslationRequest, ResultView, SpeechSession, SpeechBusy
     saved := ClipboardAll()
-    cursor := Buffer(8)
-    DllCall("GetPhysicalCursorPos", "Ptr", cursor)
+    cursor := GetPhysicalCursorPoint()
     Run(QuoteCommandArgument(A_AhkPath) " " QuoteCommandArgument(A_ScriptFullPath) " --screen-text-target", , , &pid)
     try {
         hwnd := WinWait("YiDu screen text test ahk_pid " pid, , 4)
         Assert(hwnd, "Screen text fixture is ready")
         target := "ahk_id " hwnd
+        if MonitorGetCount() > 1 {
+            previous := DllCall("SetThreadDpiAwarenessContext", "Ptr", -3, "Ptr")
+            try MonitorGetWorkArea(MonitorGetPrimary() = 1 ? 2 : 1, &left, &top)
+            finally DllCall("SetThreadDpiAwarenessContext", "Ptr", previous)
+            MoveWindowPhysical(hwnd, left + 32, top + 32)
+        }
         Assert(WinWaitActive(target, , 4), "Screen text fixture is visible before pointing")
         A_Clipboard := "original"
         SendMessage(0x8001, 0, 0, , hwnd)
@@ -478,8 +552,8 @@ TestScreenTextCapture()
         WinRestore(ScreenTextGui)
         Assert(Abs(RenderedPaneHeight(output) - normalTextHeight) <= 1, "Screen text fits the restored window")
         PointAtTestControl("RICHEDIT50W1", target)
-        richPoint := ScreenTextCursorPoint()
-        richCapture := ReadScreenTextDocument(ScreenTextElementAt(richPoint), richPoint)
+        richPoint := GetPhysicalCursorPoint()
+        richCapture := ReadScreenTextAtPoint(richPoint)
         Assert(richCapture.ReadFullText && richCapture.Text != "" && !InStr(richCapture.Text, "`n"),
             "UIA TextPattern reads one visual line: " richCapture.Text)
         Assert(InStr(richCapture.ReadFullText.Call(), "Rich document"), "UIA document range remains usable after capture")
@@ -498,7 +572,7 @@ TestScreenTextCapture()
             CloseScreenText(ScreenTextGui)
         if ProcessExist(pid)
             ProcessClose(pid)
-        DllCall("SetPhysicalCursorPos", "Int", NumGet(cursor, "Int"), "Int", NumGet(cursor, 4, "Int"))
+        SetTestCursorPosition((cursor << 32) >> 32, cursor >> 32)
         A_Clipboard := saved
     }
 }
@@ -626,15 +700,13 @@ WaitForScreenTextCapture(previous := 0)
 PointAtTestControl(control, target)
 {
     GetPhysicalWindowRect(ControlGetHwnd(control, target), &x, &y, &width, &height)
-    DllCall("SetPhysicalCursorPos", "Int", x + width // 2, "Int", y + height // 2)
+    SetTestCursorPosition(x + width // 2, y + height // 2)
 }
 
 ClickTestControlWithCtrlMiddle(control, target)
 {
-    GetPhysicalWindowRect(ControlGetHwnd(control, target), &x, &y, &width, &height)
-    previousMode := CoordMode("Mouse", "Screen")
-    try SendRecordedHotkey("^{Click " (x + width // 2) " " (y + height // 2) " Middle}")
-    finally CoordMode("Mouse", previousMode)
+    PointAtTestControl(control, target)
+    SendRecordedHotkey("^{Click Middle}")
 }
 
 SendRecordedHotkey(keys)
@@ -1438,7 +1510,7 @@ TestFirstTranslationMaximize(window)
         other.Destroy()
         if DllCall("IsZoomed", "Ptr", window.Hwnd)
             WinRestore(window)
-        WinMove(startX, startY, , , window)
+        MoveWindowPhysical(window.Hwnd, startX, startY)
         window.Show()
     }
 }
@@ -1932,13 +2004,6 @@ CancelActiveOnlineOperations()
 }
 
 
-PositionResultWindowAtMouse()
-{
-}
-
-MoveWindowPhysical(*)
-{
-}
 
 ShowAboutDialog(*)
 {

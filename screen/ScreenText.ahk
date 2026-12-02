@@ -1,12 +1,5 @@
 global ScreenTextGui := 0
 
-ScreenTextCursorPoint() {
-    point := Buffer(8)
-    if !DllCall("GetPhysicalCursorPos", "Ptr", point)
-        throw OSError()
-    return NumGet(point, "Int64")
-}
-
 ScreenTextAutomation() {
     static automation := ComObject("{FF48DBA4-60EF-4201-AA87-54103EEF594E}", "{30CBE57D-D9D0-452A-AB13-7AC5AC4825EE}")
     return automation
@@ -22,7 +15,7 @@ ScreenTextElementAt(point) {
 CaptureScreenText(*) {
     capture := {Text: "", ReadFullText: 0}
     try {
-        point := ScreenTextCursorPoint()
+        point := GetPhysicalCursorPoint()
         capture := ReadScreenTextAtPoint(point)
     }
     ShowScreenText(capture, point?)
@@ -37,17 +30,23 @@ ReadScreenTextAtPoint(point) {
             if ScreenTextWindowAt(point) != window
                 break
         }
+        ; UIA hit tests and text ranges use the same physical point as the popup.
+        previous := DllCall("SetThreadDpiAwarenessContext", "Ptr", -3, "Ptr")
         try {
             element := ScreenTextElementAt(point)
             if capture := ReadScreenTextElement(element, point, true)
                 return capture
-        }
+        } catch Error {
+            continue
+        } finally DllCall("SetThreadDpiAwarenessContext", "Ptr", previous)
     }
     return {Text: "", ReadFullText: 0}
 }
 
 ScreenTextWindowAt(point) {
-    hwnd := DllCall("WindowFromPhysicalPoint", "Int64", point, "Ptr")
+    previous := DllCall("SetThreadDpiAwarenessContext", "Ptr", -3, "Ptr")
+    try hwnd := DllCall("WindowFromPoint", "Int64", point, "Ptr")
+    finally DllCall("SetThreadDpiAwarenessContext", "Ptr", previous)
     return DllCall("GetAncestor", "Ptr", hwnd, "UInt", 2, "Ptr") ; GA_ROOT
 }
 
@@ -211,7 +210,7 @@ ReadScreenTextDocument(element, point) {
 }
 
 ShowScreenText(capture, point := unset) {
-    global ScreenTextGui, ShowResultAtMouse
+    global ScreenTextGui
     isNew := !IsObject(ScreenTextGui)
     if isNew {
         window := SciterWindow("screen-text", "+Resize", "屏幕取字")
@@ -233,10 +232,7 @@ ShowScreenText(capture, point := unset) {
     DisplayScreenText(window, capture.Text)
     if DllCall("IsIconic", "Ptr", window.Hwnd)
         WinRestore(window)
-    if ShowResultAtMouse && IsSet(point)
-        FitScreenTextWindow(window, point)
-    else
-        FitScreenTextWindow(window, , isNew)
+    FitScreenTextWindow(window, point?, isNew)
     window.Show()
     window.Element("text").Focus()
 }
@@ -247,57 +243,17 @@ FitRestoredScreenTextWindow(window, state, *) {
 }
 
 FitScreenTextWindow(window, point := unset, center := false) {
+    global ShowResultAtMouse
     window.FitOnRestore := DllCall("IsZoomed", "Ptr", window.Hwnd)
     if window.FitOnRestore
         return
 
-    ; UI Automation supplies a physical screen point. Use physical coordinates for
-    ; the monitor work area and native window, and measure Sciter content in DIPs.
-    previousDpi := DllCall("SetThreadDpiAwarenessContext", "Ptr", -3, "Ptr")
-    try {
-        monitor := IsSet(point) ? DllCall("MonitorFromPoint", "Int64", point, "UInt", 2, "Ptr")
-            : DllCall("MonitorFromWindow", "Ptr", window.Hwnd, "UInt", 2, "Ptr")
-        info := Buffer(40, 0)
-        NumPut("UInt", info.Size, info)
-        if !DllCall("GetMonitorInfoW", "Ptr", monitor, "Ptr", info)
-            throw OSError()
-        left := NumGet(info, 20, "Int"), top := NumGet(info, 24, "Int")
-        right := NumGet(info, 28, "Int"), bottom := NumGet(info, 32, "Int")
-        DllCall("Shcore\GetDpiForMonitor", "Ptr", monitor, "Int", 0, "UInt*", &dpi := 0, "UInt*", &dpiY := 0, "HRESULT")
-        scale := dpi / 96
-        frame := Buffer(16, 0)
-        if !DllCall("AdjustWindowRectExForDpi", "Ptr", frame, "UInt", WinGetStyle(window), "Int", false,
-            "UInt", WinGetExStyle(window), "UInt", dpi)
-            throw OSError()
-        frameWidth := NumGet(frame, 8, "Int") - NumGet(frame, 0, "Int")
-        frameHeight := NumGet(frame, 12, "Int") - NumGet(frame, 4, "Int")
-        maxWidth := Max(1, Floor((right - left - frameWidth) / scale))
-        maxHeight := Max(1, Floor((bottom - top - frameHeight) / scale))
-        ; Resolve the scope button's new visibility and caption before measuring the footer.
-        DllCall(Sciter.Fn(19), "Ptr", window.View) ; SciterUpdateWindow
-        size := StrSplit(window.Call("screenTextSize", maxWidth), ",")
-        window.Opt("+MinSize" Min(maxWidth, size[3]) "x" Min(maxHeight, 120))
-        width := Round(size[1] * scale) + frameWidth
-        height := Round(Min(maxHeight, size[2]) * scale) + frameHeight
-        if IsSet(point) {
-            gap := Round(12 * scale)
-            x := WindowPositionNearPointer((point << 32) >> 32, width, left, right, gap)
-            y := WindowPositionNearPointer(point >> 32, height, top, bottom, gap)
-        } else if center {
-            x := left + (right - left - width) // 2
-            y := top + (bottom - top - height) // 2
-        } else {
-            GetPhysicalWindowRect(window.Hwnd, &x, &y)
-            x := Max(left, Min(x, right - width))
-            y := Max(top, Min(y, bottom - height))
-        }
-        if !DllCall("SetWindowPos", "Ptr", window.Hwnd, "Ptr", 0, "Int", x, "Int", y,
-            "Int", width, "Int", height, "UInt", 0x114) ; SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOCOPYBITS
-            throw OSError()
-    } finally {
-        if previousDpi
-            DllCall("SetThreadDpiAwarenessContext", "Ptr", previousDpi)
-    }
+    placement := ResultWindowPlacement(window, point?)
+    ; Resolve the scope button's new visibility and caption before measuring the footer.
+    DllCall(Sciter.Fn(19), "Ptr", window.View) ; SciterUpdateWindow
+    size := StrSplit(window.Call("screenTextSize", placement.MaxWidth), ",")
+    window.Opt("+MinSize" Min(placement.MaxWidth, size[3]) "x" Min(placement.MaxHeight, 120))
+    placement.Fit(size[1], size[2], ShowResultAtMouse, center)
 }
 
 DisplayScreenText(window, text) {
@@ -343,9 +299,10 @@ CopyScreenText(window) {
 }
 
 TranslateScreenText(window) {
+    try point := GetPhysicalCursorPoint()
     text := window.Element("text").Op("selectedOrAll")
     if Trim(text, " `t`r`n") != "" && EnsureOnlineServicesConsent()
-        OpenTranslationWindow(text)
+        OpenTranslationWindow(text, point?)
 }
 
 SpeakScreenText(window) {

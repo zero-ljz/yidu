@@ -3,6 +3,7 @@
 #Include speech\EdgeSpeechToken.ahk
 #Include settings\Hotkeys.ahk
 #Include ui\Sciter.ahk
+#Include ui\ResultWindowPlacement.ahk
 #Include settings\Settings.ahk
 #Include screen\ScreenText.ahk
 ;@Ahk2Exe-SetName 译读
@@ -1080,7 +1081,7 @@ QuoteCommandArgument(value)
 
 ApplyResultPositionSetting(enabled)
 {
-    global ResultGui, ShowResultAtMouse, ResultManualPosition
+    global ResultGui, ShowResultAtMouse, ResultManualPosition, ResultPinned
     if ShowResultAtMouse = enabled
         return
     ShowResultAtMouse := enabled
@@ -1097,8 +1098,8 @@ ApplyResultPositionSetting(enabled)
                     Y: windowY
                 }
 
-                if DllCall("IsWindowVisible", "Ptr", ResultGui.Hwnd)
-                    PositionResultWindowAtMouse()
+                if !ResultPinned && DllCall("IsWindowVisible", "Ptr", ResultGui.Hwnd)
+                    FitTranslationWindow(GetPhysicalCursorPoint())
             }
         }
     }
@@ -1130,13 +1131,14 @@ TranslateFromTray(*)
 
 TranslateText(readSelection)
 {
+    try point := GetPhysicalCursorPoint()
     if !EnsureOnlineServicesConsent()
         return
 
     try
     {
         sourceText := readSelection ? GetSelectedText() : ""
-        OpenTranslationWindow(sourceText)
+        OpenTranslationWindow(sourceText, point?)
     }
     catch Error as err
     {
@@ -2301,7 +2303,7 @@ UrlEncode(text)
 
 ShowTranslationResult(translatedText, pending := false, editable := true)
 {
-    global ResultGui, ResultEdit, ShowResultAtMouse, ResultView
+    global ResultGui, ResultEdit, ResultPinned, ResultView
 
     isNewWindow := !IsObject(ResultGui)
     wasVisible := !isNewWindow
@@ -2323,15 +2325,13 @@ ShowTranslationResult(translatedText, pending := false, editable := true)
     SetResultReadOnly(!ResultView.ResultEditable)
     RestoreCopyButtonFeedback()
     UpdateSpeechControls()
-    FitTranslationWindow()
-
     if DllCall("IsIconic", "Ptr", ResultGui.Hwnd)
         WinRestore("ahk_id " ResultGui.Hwnd)
+    if !wasVisible && !ResultPinned
+        try point := GetPhysicalCursorPoint()
+    FitTranslationWindow(point?)
     if !wasVisible
         ResultGui.Show()
-
-    if ShowResultAtMouse && !wasVisible
-        PositionResultWindowAtMouse()
 
     if !wasVisible
         WinActivate("ahk_id " . ResultGui.Hwnd)
@@ -2340,130 +2340,6 @@ ShowTranslationResult(translatedText, pending := false, editable := true)
     ResultGui.RefreshView()
 }
 
-
-PositionResultWindowAtMouse()
-{
-    global ResultGui, ResultPinned
-
-    if !IsObject(ResultGui) || ResultPinned
-        return
-
-    try
-    {
-        if WinGetMinMax("ahk_id " . ResultGui.Hwnd) != 0
-            WinRestore("ahk_id " . ResultGui.Hwnd)
-
-        cursorPoint := Buffer(8, 0)
-
-        if !DllCall("GetCursorPos", "Ptr", cursorPoint.Ptr)
-            return
-
-        mouseX := NumGet(cursorPoint, 0, "Int")
-        mouseY := NumGet(cursorPoint, 4, "Int")
-        GetPhysicalWindowRect(
-            ResultGui.Hwnd,
-            ,
-            ,
-            &windowWidth,
-            &windowHeight
-        )
-
-        monitor := GetMonitorAtPoint(mouseX, mouseY)
-        MonitorGetWorkArea(
-            monitor,
-            &workLeft,
-            &workTop,
-            &workRight,
-            &workBottom
-        )
-
-        MoveWindowPhysical(
-            ResultGui.Hwnd,
-            WindowPositionNearPointer(mouseX, windowWidth, workLeft, workRight, 12),
-            WindowPositionNearPointer(mouseY, windowHeight, workTop, workBottom, 12)
-        )
-    }
-}
-
-
-GetPhysicalWindowRect(
-    hwnd,
-    &x := 0,
-    &y := 0,
-    &width := 0,
-    &height := 0
-)
-{
-    rect := Buffer(16, 0)
-
-    if !DllCall("GetWindowRect", "Ptr", hwnd, "Ptr", rect.Ptr)
-        throw OSError()
-
-    left := NumGet(rect, 0, "Int")
-    top := NumGet(rect, 4, "Int")
-    right := NumGet(rect, 8, "Int")
-    bottom := NumGet(rect, 12, "Int")
-
-    x := left
-    y := top
-    width := right - left
-    height := bottom - top
-}
-
-
-WindowPositionNearPointer(pointer, size, lower, upper, gap)
-{
-    position := pointer + gap
-    if position + size > upper
-        position := pointer - gap - size
-    return Max(lower, Min(position, upper - size))
-}
-
-MoveWindowPhysical(hwnd, x, y)
-{
-    static SWP_NOSIZE_NOZORDER_NOACTIVATE := 0x0015
-
-    if !DllCall(
-        "SetWindowPos",
-        "Ptr", hwnd,
-        "Ptr", 0,
-        "Int", Round(x),
-        "Int", Round(y),
-        "Int", 0,
-        "Int", 0,
-        "UInt", SWP_NOSIZE_NOZORDER_NOACTIVATE
-    )
-    {
-        throw OSError()
-    }
-}
-
-
-GetMonitorAtPoint(x, y)
-{
-    monitorCount := MonitorGetCount()
-
-    Loop monitorCount
-    {
-        MonitorGet(
-            A_Index,
-            &monitorLeft,
-            &monitorTop,
-            &monitorRight,
-            &monitorBottom
-        )
-
-        if x >= monitorLeft
-            && x < monitorRight
-            && y >= monitorTop
-            && y < monitorBottom
-        {
-            return A_Index
-        }
-    }
-
-    return MonitorGetPrimary()
-}
 
 
 ShowTranslationError(message)
@@ -2534,10 +2410,12 @@ SwapTranslationLanguages(*)
 }
 
 
-OpenTranslationWindow(sourceText := "")
+OpenTranslationWindow(sourceText := "", point := unset)
 {
-    global ResultGui, ResultView, ResultEdit, CONFIG, ShowResultAtMouse, ResultPinned
+    global ResultGui, ResultView, ResultEdit, CONFIG, ResultPinned
 
+    if !IsSet(point)
+        try point := GetPhysicalCursorPoint()
     isNewWindow := !IsObject(ResultGui)
     if isNewWindow
         CreateResultWindow()
@@ -2555,16 +2433,14 @@ OpenTranslationWindow(sourceText := "")
         ResultView.SourceEdit.Value := A_Clipboard
 
     ResultView.ServiceList.Choose(GetTranslationServiceIndex(CONFIG.TranslationService))
-    wasVisible := DllCall("IsWindowVisible", "Ptr", ResultGui.Hwnd)
     UpdateSpeechControls()
-    FitTranslationWindow()
-    if DllCall("user32\IsIconic", "Ptr", ResultGui.Hwnd)
+    if DllCall("IsIconic", "Ptr", ResultGui.Hwnd)
         WinRestore("ahk_id " . ResultGui.Hwnd)
-    ; Centering a maximized GUI overwrites its normal placement with the maximized bounds.
-    center := sourceText = "" && !ResultPinned && !DllCall("IsZoomed", "Ptr", ResultGui.Hwnd)
-    ResultGui.Show(center ? "Center" : "")
-    if sourceText != "" && !wasVisible && ShowResultAtMouse
-        PositionResultWindowAtMouse()
+    if ResultPinned
+        FitTranslationWindow()
+    else
+        FitTranslationWindow(point?, sourceText = "")
+    ResultGui.Show()
     WinActivate("ahk_id " . ResultGui.Hwnd)
     if ResultView.Expanded
         ResultView.SourceEdit.Focus()
@@ -2711,9 +2587,9 @@ FitRestoredTranslationWindow(window, state, *)
         FitTranslationWindow()
 }
 
-FitTranslationWindow(*)
+FitTranslationWindow(point := unset, center := false)
 {
-    global ResultGui, ResultView, ResultEdit
+    global ResultGui, ResultView, ResultEdit, ShowResultAtMouse
     if !IsObject(ResultGui) || !IsObject(ResultView) || ResultView.AutoSizing
         return
     SetTimer(FitTranslationWindow, 0)
@@ -2730,24 +2606,14 @@ FitTranslationWindow(*)
         if ResultView.ResizeStart
             return
         ResultView.FitOnRestore := false
-        ResultGui.GetClientPos(, , &width, &height)
-        width := ResultView.Initialized ? Max(440, width) : 480
+        placement := ResultWindowPlacement(ResultGui, point?)
+        ResultGui.GetClientPos(, , &width)
+        width := Min(placement.MaxWidth, ResultView.Initialized ? Max(440, width) : 480)
         ; Header, workspace insets, pane heading and footer heights in theme.css.
         fixedSpace := 155 + (hasResult ? 40 : 0)
         minimum := fixedSpace + 64 * (ResultView.Expanded + hasResult)
         maximum := Min(740, fixedSpace + (ResultView.Expanded ? 220 : 0) + (hasResult ? 360 : 0))
-        ; Limit the entire window to the current monitor's usable height as well.
-        monitor := DllCall("user32\MonitorFromWindow", "Ptr", ResultGui.Hwnd, "UInt", 2, "Ptr")
-        monitorInfo := Buffer(40, 0)
-        NumPut("UInt", 40, monitorInfo)
-        if DllCall("user32\GetMonitorInfoW", "Ptr", monitor, "Ptr", monitorInfo.Ptr)
-        {
-            dpi := DllCall("user32\GetDpiForWindow", "Ptr", ResultGui.Hwnd, "UInt")
-            GetPhysicalWindowRect(ResultGui.Hwnd, , , , &outerHeight)
-            workHeight := NumGet(monitorInfo, 32, "Int") - NumGet(monitorInfo, 24, "Int")
-            frameHeight := Max(0, outerHeight - Round(height * dpi / 96))
-            maximum := Min(maximum, Max(minimum, Floor((workHeight - frameHeight - 20) * 96 / Max(96, dpi))))
-        }
+        maximum := Min(maximum, Max(minimum, placement.MaxHeight - 20))
         if ResultView.ManualHeight
             desired := Max(minimum, ResultView.ManualHeight)
         else
@@ -2757,32 +2623,9 @@ FitTranslationWindow(*)
             desired := fixedSpace + sourceHeight + resultHeight
             desired := Min(maximum, Max(minimum, desired))
         }
-        ResultGui.Opt("+MinSize440x" . minimum)
-        visible := DllCall("IsWindowVisible", "Ptr", ResultGui.Hwnd)
-        if height != desired || !ResultView.Initialized
-        {
-            if visible {
-                ; Resize without resetting focus in the embedded editor.
-                GetPhysicalWindowRect(ResultGui.Hwnd, , , &outerWidth, &outerHeight)
-                dpi := DllCall("GetDpiForWindow", "Ptr", ResultGui.Hwnd, "UInt")
-                DllCall("SetWindowPos", "Ptr", ResultGui.Hwnd, "Ptr", 0, "Int", 0, "Int", 0,
-                    "Int", outerWidth, "Int", outerHeight + Round((desired - height) * dpi / 96), "UInt", 0x116) ; SWP_NOCOPYBITS
-            } else
-                ResultGui.Show("Hide w" width " h" desired)
-        }
+        ResultGui.Opt("+MinSize" Min(440, placement.MaxWidth) "x" Min(minimum, placement.MaxHeight))
+        placement.Fit(width, desired, ShowResultAtMouse && !center, center)
         ResultView.Initialized := true
-        if visible
-        {
-            GetPhysicalWindowRect(ResultGui.Hwnd, &windowX, &windowY, , &outerHeight)
-            workTop := NumGet(monitorInfo, 24, "Int")
-            workBottom := NumGet(monitorInfo, 32, "Int")
-            if workBottom > workTop
-            {
-                targetY := Min(Max(windowY, workTop), Max(workTop, workBottom - outerHeight))
-                if targetY != windowY
-                    MoveWindowPhysical(ResultGui.Hwnd, windowX, targetY)
-            }
-        }
     }
     finally ResultView.AutoSizing := false
 }
