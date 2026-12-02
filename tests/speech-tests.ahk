@@ -44,7 +44,8 @@ global TestSpeakHotkeyCount := 0
 
 if A_Args[1] = "--screen-text-target" {
     targetGui := Gui("+AlwaysOnTop", "YiDu screen text test")
-    targetGui.AddButton("w190", "取字测试 Alpha")
+    targetButton := targetGui.AddButton("w190", "取字测试 Alpha")
+    OnMessage(0x8001, DelayScreenTextCaption.Bind(targetButton))
     targetGui.AddEdit("w190 r3", "First line`n编辑框内容 Beta`nLast line")
     targetGui.AddEdit("w190 Password", "protected")
     DllCall("LoadLibraryW", "Str", "Msftedit.dll", "Ptr")
@@ -94,6 +95,7 @@ try
     TestResultSpeechControls()
     FileAppend("PASS: translation editing, speech and draft recovery`n", "*")
     TestFailuresAndCancellation()
+    TestEdgeScreenText()
     FileAppend(BuildEdgeSpeechWorkerPowerShell("request", "ready", DllCall("GetCurrentProcessId", "UInt")),
         TestDirectory . "\worker.ps1", "UTF-8")
     FileAppend("PASS: splitting, playback queue, failures and cancellation`n", "*")
@@ -390,6 +392,12 @@ TestHotkeySettings()
     }
 }
 
+DelayScreenTextCaption(button, *) {
+    button.Text := ""
+    SetTimer(() => button.Text := "取字测试 Alpha", -100)
+    return 1
+}
+
 TestScreenTextCapture()
 {
     global ScreenTextGui, CONFIG
@@ -404,16 +412,7 @@ TestScreenTextCapture()
         target := "ahk_id " hwnd
         Assert(WinWaitActive(target, , 4), "Screen text fixture is visible before pointing")
         A_Clipboard := "original"
-        PointAtTestControl("Button1", target)
-        ; The UIA proxy can become available shortly after the native window is visible.
-        deadline := A_TickCount + 2000
-        while A_TickCount < deadline {
-            try {
-                if ReadScreenTextAtPoint(ScreenTextCursorPoint()).Text == "取字测试 Alpha"
-                    break
-            }
-            Sleep(20)
-        }
+        SendMessage(0x8001, 0, 0, , hwnd)
         ClickTestControlWithCtrlMiddle("Button1", target)
         WaitForScreenTextCapture()
         Assert(IsObject(ScreenTextGui) && ScreenTextGui.Element("text").Value == "取字测试 Alpha",
@@ -490,6 +489,56 @@ TestScreenTextCapture()
             ProcessClose(pid)
         DllCall("SetPhysicalCursorPos", "Int", NumGet(cursor, "Int"), "Int", NumGet(cursor, 4, "Int"))
         A_Clipboard := saved
+    }
+}
+
+TestEdgeScreenText()
+{
+    edge := EnvGet("ProgramFiles(x86)") "\Microsoft\Edge\Application\msedge.exe"
+    if !FileExist(edge) {
+        FileAppend("SKIP: Edge screen text fixture (browser unavailable)`n", "*")
+        return
+    }
+    page := TestDirectory "\overlay.html"
+    FileAppend('
+    (
+    <!doctype html><meta charset="utf-8"><title>YiDu Edge screen text test</title>
+    <style>
+      body { margin: 0; font: 20px/40px sans-serif }
+      section, button { position: relative }
+      span { position: absolute; inset: 0 }
+    </style>
+    <section>覆盖层下的正文<span role="group"></span></section>
+    <button style="font: inherit">组合按钮<span role="img"></span></button>
+    )', page, "UTF-8")
+    Run(QuoteCommandArgument(edge) " --no-first-run --no-default-browser-check --disable-background-mode"
+        " --disable-features=msEdgeFirstRunExperience --window-size=640,400"
+        " --user-data-dir=" QuoteCommandArgument(TestDirectory "\edge-profile")
+        " --app=" QuoteCommandArgument("file:///" StrReplace(page, "\", "/")), , , &pid)
+    window := 0
+    previousDpi := DllCall("SetThreadDpiAwarenessContext", "Ptr", -3, "Ptr")
+    try {
+        window := WinWait("YiDu Edge screen text test ahk_pid " pid, , 10)
+        Assert(window, "Edge test page opened")
+        WinSetAlwaysOnTop(true, window)
+        WinActivate(window)
+        view := ControlGetHwnd("Chrome_RenderWidgetHostHWND1", window)
+        GetPhysicalWindowRect(view, &left, &top)
+        scale := DllCall("GetDpiForWindow", "Ptr", window) / 96
+        for sample in [[15, 20, "覆盖层下的正文"], [15, 60, "组合按钮"], [240, 20, ""]] {
+            x := left + Round(sample[1] * scale), y := top + Round(sample[2] * scale)
+            point := (y << 32) | (x & 0xffffffff)
+            Assert(ScreenTextWindowAt(point) = window, "Edge test page is visible at the test point")
+            capture := ReadScreenTextAtPoint(point)
+            Assert(capture.Text == sample[3], "Edge overlay at " sample[1] "," sample[2] " returned [" capture.Text "]")
+        }
+        FileAppend("PASS: Edge text under overlays, button icons and adjacent whitespace`n", "*")
+    } finally {
+        DllCall("SetThreadDpiAwarenessContext", "Ptr", previousDpi)
+        if window
+            WinClose(window)
+        if ProcessWaitClose(pid, 5)
+            ProcessClose(pid)
     }
 }
 

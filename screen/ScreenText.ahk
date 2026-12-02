@@ -7,9 +7,13 @@ ScreenTextCursorPoint() {
     return NumGet(point, "Int64")
 }
 
-ScreenTextElementAt(point) {
+ScreenTextAutomation() {
     static automation := ComObject("{FF48DBA4-60EF-4201-AA87-54103EEF594E}", "{30CBE57D-D9D0-452A-AB13-7AC5AC4825EE}")
-    ComCall(7, automation, "Int64", point, "Ptr*", &ptr := 0) ; ElementFromPoint
+    return automation
+}
+
+ScreenTextElementAt(point) {
+    ComCall(7, ScreenTextAutomation(), "Int64", point, "Ptr*", &ptr := 0) ; ElementFromPoint
     if !ptr
         throw Error("此处没有可读取的控件")
     return ComValue(13, ptr, 1)
@@ -25,7 +29,29 @@ CaptureScreenText(*) {
 }
 
 ReadScreenTextAtPoint(point) {
-    element := ScreenTextElementAt(point)
+    ; A provider can briefly return an empty or stale element as the page updates.
+    window := ScreenTextWindowAt(point)
+    for delay in [0, 60, 120] {
+        if delay {
+            Sleep(delay)
+            if ScreenTextWindowAt(point) != window
+                break
+        }
+        try {
+            element := ScreenTextElementAt(point)
+            if capture := ReadScreenTextElement(element, point, true)
+                return capture
+        }
+    }
+    return {Text: "", ReadFullText: 0}
+}
+
+ScreenTextWindowAt(point) {
+    hwnd := DllCall("WindowFromPhysicalPoint", "Int64", point, "Ptr")
+    return DllCall("GetAncestor", "Ptr", hwnd, "UInt", 2, "Ptr") ; GA_ROOT
+}
+
+ReadScreenTextElement(element, point, checkWebLayout := false) {
     capture := {Text: "", ReadFullText: 0}
     ComCall(35, element, "Int*", &password := 0) ; get_CurrentIsPassword
     if password
@@ -65,7 +91,59 @@ ReadScreenTextAtPoint(point) {
             continue
         } finally DllCall("OleAut32\VariantClear", "Ptr", variant)
     }
-    return capture
+    if capture.Text != ""
+        return capture
+    if checkWebLayout && (controlType = 50006 || controlType = 50020 || controlType = 50025 || controlType = 50026)
+        return ReadScreenTextWebLayout(element, controlType, point)
+    return 0
+}
+
+ScreenTextRelative(element, method) {
+    static walker := 0
+    if !walker {
+        ComCall(16, ScreenTextAutomation(), "Ptr*", &ptr := 0) ; get_RawViewWalker
+        walker := ComValue(13, ptr, 1)
+    }
+    ComCall(method, walker, "Ptr", element, "Ptr*", &ptr := 0)
+    return ptr ? ComValue(13, ptr, 1) : 0
+}
+
+ReadScreenTextWebLayout(element, controlType, point) {
+    ComCall(40, element, "Ptr*", &framework := 0) ; get_CurrentFrameworkId
+    try {
+        if !framework || StrGet(framework, "UTF-16") != "Chrome"
+            return 0
+    } finally DllCall("OleAut32\SysFreeString", "Ptr", framework)
+
+    ; Chromium can hit a decorative child of a link/button or a transparent
+    ; layer over a text node. Stay within the local group and the original point.
+    rect := Buffer(16)
+    Loop 3 {
+        if controlType = 50000 || controlType = 50005 ; Button or Hyperlink
+            return ReadScreenTextElement(element, point)
+        if controlType = 50026 { ; Group
+            child := ScreenTextRelative(element, 4) ; GetFirstChildElement
+            Loop 16 {
+                if !child
+                    break
+                ComCall(21, child, "Int*", &childType := 0)
+                if childType = 50020 { ; Text
+                    ComCall(43, child, "Ptr", rect) ; get_CurrentBoundingRectangle
+                    if DllCall("PtInRect", "Ptr", rect, "Int64", point) && (capture := ReadScreenTextElement(child, point))
+                        return capture
+                }
+                child := ScreenTextRelative(child, 6) ; GetNextSiblingElement
+            }
+        }
+        element := ScreenTextRelative(element, 3) ; GetParentElement
+        if !element
+            break
+        ComCall(35, element, "Int*", &password := 0)
+        ComCall(21, element, "Int*", &controlType := 0)
+        if password || !(controlType = 50000 || controlType = 50005 || controlType = 50026)
+            break
+    }
+    return 0
 }
 
 NormalizeScreenText(text) => StrReplace(StrReplace(text, "`r`n", "`n"), "`r", "`n")
