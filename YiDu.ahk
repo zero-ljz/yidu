@@ -18,7 +18,7 @@ global APP_VERSION := "1.5.2"
 global CONFIG := {
     Hotkey: "^F1",
     SpeakHotkey: "^F2",
-    ScreenTextHotkey: "^F3",
+    ScreenTextHotkey: "^MButton",
     SpeechVoice: "zh-CN-XiaoyiNeural",
     SpeechSpeed: 1,
     TranslationService: "tencent",
@@ -506,7 +506,6 @@ SetupTrayMenu()
     A_TrayMenu.Add(translateMenuText, TranslateFromTray)
     A_TrayMenu.Add(speakMenuText, SpeakFromTray)
     screenTextKey := FormatHotkey(CONFIG.ScreenTextHotkey)
-    A_TrayMenu.Add("屏幕取字`t" screenTextKey, PickScreenTextFromTray)
     SpeechPauseMenuLabel := "暂停朗读"
     A_TrayMenu.Add(SpeechPauseMenuLabel, ToggleSpeechPause)
     A_TrayMenu.Add("停止朗读", StopSpeech)

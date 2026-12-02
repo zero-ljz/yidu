@@ -1,4 +1,4 @@
-; Keyboard capture and transactional rebinding shared by the settings window.
+; Shortcut capture and transactional rebinding shared by the settings window.
 SetConfiguredHotkeysEnabled(enabled)
 {
     global CONFIG
@@ -30,6 +30,8 @@ StartHotkeyRecording(dialog, field, *)
     hook.OnEnd := FinishHotkeyRecording.Bind(dialog)
     dialog.Hook := hook
     hook.Start()
+    if field = "ScreenText"
+        MonitorRecordingMouseButtons(true)
 }
 
 
@@ -37,6 +39,12 @@ StopHotkeyRecording(dialog)
 {
     field := dialog.Recording
     dialog.Recording := ""
+    if field = "ScreenText"
+    {
+        MonitorRecordingMouseButtons(false)
+        if DllCall("GetCapture", "Ptr") = dialog.Gui.View
+            DllCall("ReleaseCapture")
+    }
     if IsObject(dialog.Hook)
     {
         hook := dialog.Hook
@@ -55,6 +63,38 @@ FinishHotkeyRecording(dialog, hook)
 {
     if dialog.Hook = hook
         StopHotkeyRecording(dialog)
+}
+
+MonitorRecordingMouseButtons(enabled)
+{
+    ; Handle down, up and double-click before Sciter acts on the click or drags the window.
+    loop 9 ; WM_LBUTTONDOWN through WM_MBUTTONDBLCLK
+        OnMessage(0x200 + A_Index, RecordHotkeyMouseButton, enabled ? -1 : 0)
+}
+
+RecordHotkeyMouseButton(wParam, lParam, msg, hwnd)
+{
+    dialog := SettingsDialog
+    if !IsObject(dialog) || dialog.Recording != "ScreenText" || hwnd != dialog.Gui.View
+        return
+    switch msg {
+        case 0x201, 0x202, 0x203: vk := 0x01 ; VK_LBUTTON
+        case 0x204, 0x205, 0x206: vk := 0x02 ; VK_RBUTTON
+        case 0x207, 0x208, 0x209: vk := 0x04 ; VK_MBUTTON
+    }
+    if msg = 0x202 || msg = 0x205 || msg = 0x208 {
+        if dialog.Candidate = "" || dialog.MainKey != vk
+            return
+        DllCall("ReleaseCapture")
+        RecordHotkeyKeyUp(dialog, dialog.Hook, vk, 0)
+    } else {
+        if !dialog.Modifiers.Count || dialog.Candidate != ""
+            return
+        RecordHotkeyKeyDown(dialog, dialog.Hook, vk, 0)
+        if dialog.Candidate != ""
+            DllCall("SetCapture", "Ptr", hwnd)
+    }
+    return 0
 }
 
 
@@ -167,6 +207,8 @@ ValidateHotkeySetting(hotkey)
         || (!GetKeyVK(parts[2]) && !GetKeySC(parts[2]))
         || HotkeyModifierForVK(GetKeyVK(parts[2])) != ""
         throw Error("快捷键无效，请重新录入。")
+    if parts[1] != "" && RegExMatch(parts[2], "i)^(LButton|MButton|RButton)$")
+        return
     if !RegExMatch(parts[1], "[#^!]") && !RegExMatch(parts[2], "i)^F([1-9]|1\d|2[0-4])$")
         throw Error("请使用 Ctrl、Alt 或 Win 组合键，或 F1–F24。")
 }

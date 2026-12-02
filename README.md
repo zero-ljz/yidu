@@ -118,9 +118,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\run-speech-tests.ps1
 | --- | --- | --- |
 | 翻译 | `Ctrl + F1` | 在统一翻译窗口中翻译选中文字；没有选中文字时打开窗口输入原文 |
 | 朗读 | `Ctrl + F2` | 朗读选中的文本；没有选中文本时打开输入窗口并选择音色 |
-| 屏幕取字 | `Ctrl + F3` | 将鼠标移到目标控件上，按快捷键读取文字 |
+| 屏幕取字 | `Ctrl + 鼠标中键` | 将鼠标移到目标控件上，按住 Ctrl 并点击中键读取文字 |
 
-也可以在托盘选择“屏幕取字”。将鼠标移到目标上，蓝色边框会标出当前控件，按 `Enter` 确认或 `Esc` 取消。取字通过 Windows UI Automation 在本机读取控件提供的文字，无需选中或开启在线服务。
+屏幕取字通过 Windows UI Automation 在本机读取鼠标所指控件提供的文字，无需选中或开启在线服务。
 
 支持按位置取行的编辑器和文档默认显示鼠标所在行，可点“查看全文”展开，再点“返回当前行”收起。其他控件显示其提供的文本。拖动结果区或底部按钮之间的空白处可移动窗口。结果窗口支持复制、翻译和朗读。点“翻译”或“朗读”会优先处理选中的文字，没有选区时处理当前显示的内容。这两项操作使用设置中的在线服务。
 
@@ -138,7 +138,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\run-speech-tests.ps1
 
 顶部可选择源语言、目标语言和翻译服务。中间的交换按钮可交换语言并重新翻译，自动选项按当前中英互译方向转换为明确的语言选择。
 
-在托盘“设置 → 快捷键”中，点击翻译、朗读或屏幕取字的快捷键后直接按下新的组合键，支持 Ctrl、Alt、Shift、Win 及功能键。录入时按 `Esc` 取消、按 `Backspace` 或 `Delete` 清除。三个快捷键必须各不相同。保存后立即生效，并同步托盘菜单与提示。“恢复默认”需保存后生效，取消或关闭窗口会保留原设置。
+在托盘“设置 → 快捷键”中，点击要修改的快捷键后按下新的组合键。设置屏幕取字时，可从“鼠标组合…”中选择 Ctrl、Alt 或 Shift 搭配鼠标左键、中键或右键，也可以点击当前快捷键后在窗口内直接录入。录入时按 `Esc` 取消、按 `Backspace` 或 `Delete` 清除。三个快捷键必须各不相同。点击“确定”后立即生效。已有配置保留原快捷键，可点击“恢复默认”并保存以使用新的默认组合。
 
 朗读输入窗口使用单个音色下拉框列出所有音色，打开时自动定位到上次使用的音色。
 
@@ -158,7 +158,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\run-speech-tests.ps1
 
 托盘菜单按以下顺序排列：
 
-- 翻译、朗读、屏幕取字（显示当前快捷键）
+- 翻译、朗读（显示当前快捷键）
 - 暂停朗读／继续朗读（合成或播放期间可用）
 - 停止朗读（合成或播放期间可用）
 - 设置（直接打开统一设置窗口）
@@ -186,7 +186,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\run-speech-tests.ps1
 [Settings]
 Hotkey=^F1
 SpeakHotkey=^F2
-ScreenTextHotkey=^F3
+ScreenTextHotkey=^MButton
 SpeechVoice=zh-CN-XiaoyiNeural
 SpeechSpeed=1
 TranslationService=tencent

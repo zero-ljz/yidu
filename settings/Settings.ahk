@@ -1,7 +1,6 @@
 ShowSettings(page := 1, *)
 {
     global CONFIG, IS_PACKAGED, SettingsDialog, TRANSLATION_SERVICES, SPEECH_VOICES, SPEECH_SPEEDS
-    CancelScreenTextPick()
     if IsObject(SettingsDialog) {
         SelectSettingsPage(SettingsDialog, page)
         WinActivate(SettingsDialog.Gui)
@@ -37,6 +36,15 @@ ShowSettings(page := 1, *)
         dialog.%field "Button"% := button
         window.Actions[field "Key"] := StartHotkeyRecording.Bind(dialog, field)
     }
+    presets := [{Key: "", Label: "鼠标组合…"}]
+    for modifier in ["^", "!", "+"] {
+        for button in ["LButton", "MButton", "RButton"] {
+            key := modifier button
+            presets.Push({Key: key, Label: FormatHotkey(key)})
+        }
+    }
+    window.Element("mousePresets").Options(presets, 1)
+    window.Actions["mousePreset"] := SelectScreenTextMousePreset.Bind(dialog, presets)
     loop 3
         window.Actions["page" A_Index] := SelectSettingsPage.Bind(dialog, A_Index)
     window.OnEvent("Close", CloseSettings.Bind(dialog))
@@ -55,6 +63,19 @@ ShowSettings(page := 1, *)
         CloseSettings(dialog)
         throw
     }
+}
+
+SelectScreenTextMousePreset(dialog, presets)
+{
+    list := dialog.Gui.Element("mousePresets")
+    key := presets[list.Value].Key
+    if key = ""
+        return
+    StopHotkeyRecording(dialog)
+    dialog.ScreenTextHotkey := key
+    dialog.ScreenTextButton.Text := FormatHotkey(key)
+    list.Choose(1)
+    SetSettingsMessage(dialog, "")
 }
 
 SelectSettingsPage(dialog, page, *)

@@ -1,43 +1,4 @@
 global ScreenTextGui := 0
-global ScreenTextPicker := 0
-
-PickScreenTextFromTray(*) {
-    global ScreenTextPicker
-    CancelScreenTextPick()
-    hook := InputHook("V L0 T30", "{Enter}{Escape}")
-    hook.KeyOpt("{Enter}{Escape}", "S")
-    hook.OnEnd := FinishScreenTextPick
-    outline := Gui("-Caption +ToolWindow +AlwaysOnTop -DPIScale +E0x08080020")
-    outline.BackColor := "1677FF"
-    ; A layered, input-transparent, non-activating window with a hollow region.
-    WinSetTransparent(235, outline)
-    ScreenTextPicker := {Hook: hook, Outline: outline, Bounds: ""}
-    ToolTip("将鼠标移到目标文字上，按 Enter 取字，Esc 取消。")
-    hook.Start()
-    SetTimer(UpdateScreenTextOutline, 100)
-    UpdateScreenTextOutline()
-}
-
-CancelScreenTextPick() {
-    global ScreenTextPicker
-    if IsObject(ScreenTextPicker) {
-        picker := ScreenTextPicker
-        ScreenTextPicker := 0
-        SetTimer(UpdateScreenTextOutline, 0)
-        picker.Hook.Stop()
-        picker.Outline.Destroy()
-        ToolTip()
-    }
-}
-
-FinishScreenTextPick(hook) {
-    if !IsObject(ScreenTextPicker) || hook != ScreenTextPicker.Hook
-        return
-    confirmed := hook.EndKey = "Enter"
-    CancelScreenTextPick()
-    if confirmed
-        CaptureScreenText()
-}
 
 ScreenTextCursorPoint() {
     point := Buffer(8)
@@ -54,45 +15,7 @@ ScreenTextElementAt(point) {
     return ComValue(13, ptr, 1)
 }
 
-UpdateScreenTextOutline() {
-    picker := ScreenTextPicker
-    if !IsObject(picker)
-        return
-    try {
-        element := ScreenTextElementAt(ScreenTextCursorPoint())
-        rect := Buffer(16)
-        ComCall(43, element, "Ptr", rect) ; get_CurrentBoundingRectangle (physical RECT)
-        x := NumGet(rect, 0, "Int"), y := NumGet(rect, 4, "Int")
-        w := NumGet(rect, 8, "Int") - x, h := NumGet(rect, 12, "Int") - y
-        if w <= 0 || h <= 0
-            throw Error("控件没有可见边界")
-        bounds := Format("{},{},{},{}", x, y, w, h)
-        if picker != ScreenTextPicker || picker.Bounds = bounds
-            return
-        ; Put the two-pixel stroke outside the target, leaving its entire surface accessible.
-        outerW := w + 4, outerH := h + 4
-        region := Format("0-0 {1}-0 {1}-{2} 0-{2} 0-0 2-2 {3}-2 {3}-{4} 2-{4} 2-2", outerW, outerH, w + 2, h + 2)
-        WinSetRegion(region, picker.Outline)
-        previousDpi := DllCall("SetThreadDpiAwarenessContext", "Ptr", -3, "Ptr")
-        try {
-            if !DllCall("SetWindowPos", "Ptr", picker.Outline.Hwnd, "Ptr", -1,
-                "Int", x - 2, "Int", y - 2, "Int", outerW, "Int", outerH, "UInt", 0x50) ; SHOWWINDOW | NOACTIVATE
-                throw OSError()
-        } finally {
-            if previousDpi
-                DllCall("SetThreadDpiAwarenessContext", "Ptr", previousDpi)
-        }
-        picker.Bounds := bounds
-    } catch {
-        if picker = ScreenTextPicker && picker.Bounds != "" {
-            picker.Outline.Hide()
-            picker.Bounds := ""
-        }
-    }
-}
-
 CaptureScreenText(*) {
-    CancelScreenTextPick()
     capture := {Text: "", ReadFullText: 0}
     try capture := ReadScreenTextAtPoint(ScreenTextCursorPoint())
     ShowScreenText(capture)

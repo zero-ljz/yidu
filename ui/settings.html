@@ -46,9 +46,11 @@
     <div class="card">
       <div class="row"><span id="TranslationKeyLabel">翻译</span><button id="TranslationKey" aria-labelledby="TranslationKeyLabel" data-action="TranslationKey"></button></div>
       <div class="row"><span id="SpeechKeyLabel">朗读</span><button id="SpeechKey" aria-labelledby="SpeechKeyLabel" data-action="SpeechKey"></button></div>
-      <div class="row"><span id="ScreenTextKeyLabel">屏幕取字</span><button id="ScreenTextKey" aria-labelledby="ScreenTextKeyLabel" data-action="ScreenTextKey"></button></div>
+      <div class="row"><span id="ScreenTextKeyLabel">屏幕取字</span>
+        <select id="mousePresets" aria-label="选择屏幕取字鼠标组合键" data-change="mousePreset"></select>
+        <button id="ScreenTextKey" aria-labelledby="ScreenTextKeyLabel" data-action="ScreenTextKey"></button></div>
     </div>
-    <p>点击快捷键后按下新的组合键。Esc 取消，Backspace 清除。</p>
+    <p>点击快捷键后按下新的组合键。录入屏幕取字时，也可按住 Ctrl、Alt 或 Shift，在此窗口点击鼠标左键、中键或右键。Esc 取消，Backspace 清除。</p>
   </section>
   <p id="error" hidden></p>
 </main>

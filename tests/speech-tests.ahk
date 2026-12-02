@@ -193,7 +193,6 @@ AssertTrayOrganization()
 {
     global CONFIG
     labels := ["翻译`t" . FormatHotkey(CONFIG.Hotkey), "朗读`t" . FormatHotkey(CONFIG.SpeakHotkey),
-        "屏幕取字`t" . FormatHotkey(CONFIG.ScreenTextHotkey),
         "暂停朗读", "停止朗读", "", "设置", "打开数据目录", "关于译读", "", "退出"]
     Assert(DllCall("GetMenuItemCount", "Ptr", A_TrayMenu.Handle, "Int") = labels.Length, "Compact root menu")
     for index, label in labels
@@ -373,6 +372,7 @@ TestHotkeySettings()
 
     oldTranslation := CONFIG.Hotkey
     oldSpeech := CONFIG.SpeakHotkey
+    oldScreenText := CONFIG.ScreenTextHotkey
     configBefore := FileRead(CONFIG_PATH)
     CONFIG.Hotkey := "^!F7"
     CONFIG.SpeakHotkey := "^!F8"
@@ -421,11 +421,32 @@ TestHotkeySettings()
         dialog.SpeechHotkey := "^!F10"
         dialog.ScreenTextHotkey := "!^F10"
         Assert(!SaveSettings(dialog) && InStr(dialog.ErrorText.Text, "屏幕取字"), "Screen text binding conflicts with speech")
-        dialog.ScreenTextHotkey := "^!F15"
+        list := dialog.Gui.Element("mousePresets")
+        list.Choose(7)
+        dialog.Gui.Dispatch("mousePreset")
+        Assert(dialog.ScreenTextHotkey = "!RButton" && dialog.ScreenTextButton.Text = "Alt + 鼠标右键"
+            && list.Value = 1, "Mouse preset selects Alt + right button without pressing it")
+        for modifier in ["Alt", "Shift", "Ctrl"] {
+            for button in ["LButton", "RButton", "MButton"] {
+                DispatchInputButton(dialog.ScreenTextButton)
+                vk := GetKeyVK(modifier)
+                RecordHotkeyKeyDown(dialog, dialog.Hook, vk, 0)
+                ; Deliver clicks to the settings view without invoking other desktop mouse shortcuts.
+                down := Map("LButton", 0x201, "RButton", 0x204, "MButton", 0x207)[button]
+                Critical "Off"
+                PostMessage(down, 0, 0, dialog.Gui.View)
+                PostMessage(down + 1, 0, 0, dialog.Gui.View)
+                Sleep(-1)
+                Critical
+                RecordHotkeyKeyUp(dialog, dialog.Hook, vk, 0)
+                Assert(dialog.Recording = "" && dialog.ScreenTextHotkey = HotkeyModifierForVK(vk) button,
+                    "Settings records " modifier " + " button " (recorded " dialog.ScreenTextHotkey ")")
+            }
+        }
         Assert(SaveSettings(dialog) && !IsObject(SettingsDialog), "Save applies and closes window")
         Assert(CONFIG.Hotkey = "^!F9" && CONFIG.SpeakHotkey = "^!F10", "Saved shortcuts immediately active")
         Assert(IniRead(CONFIG_PATH, "Settings", "SpeakHotkey") = "^!F10"
-            && IniRead(CONFIG_PATH, "Settings", "ScreenTextHotkey") = "^!F15"
+            && IniRead(CONFIG_PATH, "Settings", "ScreenTextHotkey") = "^MButton"
             && IniRead(CONFIG_PATH, "Other", "Example") = "preserved", "Shortcuts persisted without losing other settings")
         Assert(MenuItemPosition(A_TrayMenu, "翻译`t" . FormatHotkey(CONFIG.Hotkey)) = 0
             && InStr(A_IconTip, FormatHotkey(CONFIG.SpeakHotkey)), "Tray labels and tooltip updated")
@@ -446,7 +467,7 @@ TestHotkeySettings()
         dialog := SettingsDialog
         RestoreHotkeyDefaults(dialog)
         Assert(dialog.TranslationHotkey = "^F1" && dialog.SpeechHotkey = "^F2"
-            && dialog.ScreenTextHotkey = "^F3" && CONFIG.Hotkey = "^!F12", "Restore defaults stays pending until save")
+            && dialog.ScreenTextHotkey = "^MButton" && CONFIG.Hotkey = "^!F12", "Restore defaults stays pending until save")
         CloseSettings(dialog)
         Assert(CONFIG.Hotkey = "^!F12" && IniRead(CONFIG_PATH, "Settings", "Hotkey") = "^!F12", "Cancel discards pending defaults")
 
@@ -480,7 +501,7 @@ TestHotkeySettings()
         SetConfiguredHotkeysEnabled(false)
         CONFIG.Hotkey := oldTranslation
         CONFIG.SpeakHotkey := oldSpeech
-        CONFIG.ScreenTextHotkey := "^F3"
+        CONFIG.ScreenTextHotkey := oldScreenText
         FileSetAttrib("-R", CONFIG_PATH)
         FileDelete(CONFIG_PATH)
         FileAppend(configBefore, CONFIG_PATH, "UTF-8")
@@ -512,7 +533,7 @@ TestScreenTextCapture()
             }
             Sleep(20)
         }
-        TriggerTestHotkeys("^!{F15}")
+        ClickTestControlWithCtrlMiddle("Button1", target)
         WaitForScreenTextCapture()
         Assert(IsObject(ScreenTextGui) && ScreenTextGui.Element("text").Value == "取字测试 Alpha",
             "Hotkey reads the external button")
@@ -521,27 +542,11 @@ TestScreenTextCapture()
         ScreenTextGui.Dispatch("copy")
         Assert(A_Clipboard == "取字测试 Alpha", "Copy uses captured text")
 
-        menuLabel := "屏幕取字`t" FormatHotkey(CONFIG.ScreenTextHotkey)
-        DispatchSettingsCommand(A_TrayMenu, menuLabel)
-        UpdateScreenTextOutline()
-        outlineHwnd := ScreenTextPicker.Outline.Hwnd
-        Assert(DllCall("IsWindowVisible", "Ptr", outlineHwnd), "Tray picker shows a target outline")
-        buttonBounds := ScreenTextPicker.Bounds
-        PointAtTestControl("Edit1", target)
-        UpdateScreenTextOutline()
-        Assert(ScreenTextPicker.Bounds != buttonBounds && WinActive("ahk_id " outlineHwnd) = 0, "Outline follows target without activation")
-        region := DllCall("CreateRectRgn", "Int", 0, "Int", 0, "Int", 0, "Int", 0, "Ptr")
-        try {
-            DllCall("GetWindowRgn", "Ptr", outlineHwnd, "Ptr", region)
-            Assert(DllCall("PtInRegion", "Ptr", region, "Int", 1, "Int", 15)
-                && !DllCall("PtInRegion", "Ptr", region, "Int", 15, "Int", 15), "Only the outline is painted")
-        } finally DllCall("DeleteObject", "Ptr", region)
-        previousCapture := ScreenTextGui.Capture
-        SendRecordedHotkey("{Enter}")
-        WaitForScreenTextCapture(previousCapture)
-        Assert(!DllCall("IsWindow", "Ptr", outlineHwnd), "Confirm dismisses the outline")
         output := ScreenTextGui.Element("text")
-        Assert(ScreenTextGui = firstWindow && output.Value == "编辑框内容 Beta", "Tray pick reads the pointed line: " output.Value)
+        previousCapture := ScreenTextGui.Capture
+        ClickTestControlWithCtrlMiddle("Edit1", target)
+        WaitForScreenTextCapture(previousCapture)
+        Assert(ScreenTextGui = firstWindow && output.Value == "编辑框内容 Beta", "Mouse shortcut reads the pointed line: " output.Value)
         Assert(ScreenTextGui.Element("scope").Visible && !ScreenTextGui.Capture.HasOwnProp("FullText"), "Full text is loaded on demand")
         DispatchInputButton(ScreenTextGui.Element("scope"))
         Assert(output.Value == "First line`n编辑框内容 Beta`nLast line", "Expand reads the complete document: " output.Value)
@@ -568,26 +573,31 @@ TestScreenTextCapture()
         Assert(SpeechSession.Chunks[1] == output.Value, "Speech without a selection reads the displayed line")
         StopSpeech()
         Assert(A_Clipboard == "取字测试 Alpha", "Direct actions preserve clipboard")
+        ScreenTextGui.GetClientPos(, , , &normalHeight)
+        normalTextHeight := RenderedPaneHeight(output)
+        WinMaximize(ScreenTextGui)
+        ScreenTextGui.GetClientPos(, , , &maxHeight)
+        maxTextHeight := RenderedPaneHeight(output)
+        Assert(maxHeight > normalHeight && Abs((maxTextHeight - normalTextHeight) - (maxHeight - normalHeight)) <= 2,
+            "Screen text fills the maximized window even with a single line")
+        WinRestore(ScreenTextGui)
+        Assert(Abs(RenderedPaneHeight(output) - normalTextHeight) <= 1, "Screen text fits the restored window")
         PointAtTestControl("RICHEDIT50W1", target)
         richPoint := ScreenTextCursorPoint()
         richCapture := ReadScreenTextDocument(ScreenTextElementAt(richPoint), richPoint)
         Assert(richCapture.ReadFullText && richCapture.Text != "" && !InStr(richCapture.Text, "`n"),
             "UIA TextPattern reads one visual line: " richCapture.Text)
         Assert(InStr(richCapture.ReadFullText.Call(), "Rich document"), "UIA document range remains usable after capture")
-        PointAtTestControl("Edit2", target)
         previousCapture := ScreenTextGui.Capture
-        TriggerTestHotkeys("^!{F15}")
+        ClickTestControlWithCtrlMiddle("Edit2", target)
         WaitForScreenTextCapture(previousCapture)
         Assert(ScreenTextGui.Element("text").Value = "" && !ScreenTextGui.Element("copy").Enabled
             && !ScreenTextGui.Element("speak").Enabled && !ScreenTextGui.Element("translate").Enabled && !ScreenTextGui.Element("scope").Visible,
             "Protected field clears previous content and disables copying")
         ScreenTextGui.Dispatch("close")
-        DispatchSettingsCommand(A_TrayMenu, menuLabel)
-        SendRecordedHotkey("{Escape}")
-        Assert(!IsObject(ScreenTextGui) && !IsObject(ScreenTextPicker), "Escape cancels tray pick")
-        FileAppend("PASS: screen text line and full document, selection actions, consent, target outline and cleanup`n", "*")
+        Assert(!IsObject(ScreenTextGui), "Close releases the screen text window")
+        FileAppend("PASS: mouse shortcut, screen text line and full document, selection actions, consent and maximize/restore`n", "*")
     } finally {
-        CancelScreenTextPick()
         if IsObject(ScreenTextGui)
             CloseScreenText(ScreenTextGui)
         if ProcessExist(pid)
@@ -615,6 +625,14 @@ PointAtTestControl(control, target)
 {
     GetPhysicalWindowRect(ControlGetHwnd(control, target), &x, &y, &width, &height)
     DllCall("SetPhysicalCursorPos", "Int", x + width // 2, "Int", y + height // 2)
+}
+
+ClickTestControlWithCtrlMiddle(control, target)
+{
+    GetPhysicalWindowRect(ControlGetHwnd(control, target), &x, &y, &width, &height)
+    previousMode := CoordMode("Mouse", "Screen")
+    try SendRecordedHotkey("^{Click " (x + width // 2) " " (y + height // 2) " Middle}")
+    finally CoordMode("Mouse", previousMode)
 }
 
 SendRecordedHotkey(keys)

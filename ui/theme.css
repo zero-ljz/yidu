@@ -88,7 +88,7 @@ footer > button:not(.quiet) { min-width: 76dip; }
 footer > button.quiet { padding: 0 8dip; }
 #screen-text footer > button { min-width: 0; }
 #screen-text .workspace { min-height: 0; overflow: hidden; padding-top: 16dip; }
-#screen-text textarea { box-sizing: border-box; min-height: 40dip; max-height: max-content; }
+#screen-text textarea { box-sizing: border-box; min-height: 40dip; }
 
 /* Pivot navigation, with a selection marker independent of keyboard focus. */
 .tabs { margin: 8dip 16dip 0; border-spacing: 6dip; }
@@ -105,6 +105,7 @@ footer > button.quiet { padding: 0 8dip; }
 .row > span { width: max-content; margin-right: *; }
 .row > select { width: 140dip; }
 .row > #speed { width: 96dip; }
+.row > #mousePresets { width: 136dip; }
 .row > #voice { width: 208dip; }
 .row > button { width: max-content; min-width: 140dip; }
 .switch-row { padding: 9dip 12dip; }
