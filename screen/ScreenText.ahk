@@ -138,7 +138,7 @@ ShowScreenText(capture) {
             "speak", SpeakScreenText.Bind(window))
         window.OnEvent("Close", CloseScreenText)
         window.OnEvent("Escape", CloseScreenText)
-        ApplyWindowTheme(window)
+        ApplyWindowAppearance(window)
         ScreenTextGui := window
         size := "w460 h220"
     } else {
@@ -150,7 +150,6 @@ ShowScreenText(capture) {
     window.Element("scope").Visible := !!capture.ReadFullText
     DisplayScreenText(window, capture.Text)
     window.Show(size)
-    ApplyWindowTransparency(window)
     window.Element("text").Focus()
 }
 

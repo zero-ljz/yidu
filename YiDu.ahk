@@ -621,9 +621,8 @@ ShowAboutDialog(*)
     window.OnEvent("Close", CloseAboutDialog)
     window.OnEvent("Escape", CloseAboutDialog)
     AboutGui := window
-    ApplyWindowTheme(window)
+    ApplyWindowAppearance(window)
     window.Show("w400 h240")
-    ApplyWindowTransparency(window)
 }
 
 
@@ -658,9 +657,8 @@ OpenOnlineServicesPrivacyDialog(firstRun := false)
     window.OnEvent("Close", close)
     window.OnEvent("Escape", close)
     PrivacyGui := window
-    ApplyWindowTheme(window)
+    ApplyWindowAppearance(window)
     window.Show("w480 h400")
-    ApplyWindowTransparency(window)
 }
 
 
@@ -1257,9 +1255,8 @@ PromptForText(windowTitle, submitLabel, selectorType := "")
     inputGui.OnEvent("Escape", CancelTranslationInput.Bind(inputGui))
     if voice
         UpdateSpeechControls()
-    ApplyWindowTheme(inputGui)
+    ApplyWindowAppearance(inputGui)
     inputGui.Show("w480 h260")
-    ApplyWindowTransparency(inputGui)
     inputEdit.Focus()
     inputEdit.Select(IsObject(draft) ? draft.SelectionStart : 0, IsObject(draft) ? draft.SelectionEnd : -1)
     WinWaitClose("ahk_id " . inputGui.Hwnd)
@@ -2325,10 +2322,8 @@ ShowTranslationResult(translatedText, pending := false, editable := true)
 
     if DllCall("IsIconic", "Ptr", ResultGui.Hwnd)
         WinRestore("ahk_id " ResultGui.Hwnd)
-    if !wasVisible {
+    if !wasVisible
         ResultGui.Show()
-        ApplyWindowTransparency(ResultGui)
-    }
 
     if ShowResultAtMouse && !wasVisible
         PositionResultWindowAtMouse()
@@ -2515,7 +2510,7 @@ CreateResultWindow()
         ResultPinButton.Text := "取消钉住"
         ResultPinButton.Op("attr", "active", "")
     }
-    ApplyWindowTheme(window)
+    ApplyWindowAppearance(window)
     UpdateSpeechControls()
 }
 
@@ -2572,7 +2567,6 @@ OpenTranslationWindow(sourceText := "")
     if DllCall("user32\IsIconic", "Ptr", ResultGui.Hwnd)
         WinRestore("ahk_id " . ResultGui.Hwnd)
     ResultGui.Show(sourceText = "" && !ResultPinned ? "Center" : "")
-    ApplyWindowTransparency(ResultGui)
     if sourceText != "" && !wasVisible && ShowResultAtMouse
         PositionResultWindowAtMouse()
     WinActivate("ahk_id " . ResultGui.Hwnd)
@@ -4014,35 +4008,22 @@ GetEffectiveColorTheme()
 }
 
 
-ApplyWindowTheme(guiObject)
-{
-    dark := GetEffectiveColorTheme() = "dark"
-    guiObject.Call("appearance", dark)
-    enabled := Buffer(4, 0)
-    NumPut("Int", dark, enabled)
-    try {
-        ; Windows 11 caption color (COLORREF). Earlier versions keep their system caption.
-        caption := Buffer(4)
-        NumPut("UInt", dark ? 0x202020 : 0xf3f3f3, caption)
-        DllCall("dwmapi\DwmSetWindowAttribute", "Ptr", guiObject.Hwnd, "UInt", 35, "Ptr", caption, "UInt", 4)
-        if DllCall("dwmapi\DwmSetWindowAttribute", "Ptr", guiObject.Hwnd, "UInt", 20, "Ptr", enabled, "UInt", 4)
-            DllCall("dwmapi\DwmSetWindowAttribute", "Ptr", guiObject.Hwnd, "UInt", 19, "Ptr", enabled, "UInt", 4)
-    }
-}
-
-
-ApplyWindowTransparency(guiObject)
+ApplyWindowAppearance(window)
 {
     global CONFIG, SettingsDialog
 
-    enabled := IsObject(SettingsDialog)
+    dark := GetEffectiveColorTheme() = "dark"
+    translucent := IsObject(SettingsDialog)
         ? SettingsDialog.Transparency.Value
         : CONFIG.WindowTransparency
 
-    try WinSetTransparent(
-        enabled ? 235 : "Off",
-        "ahk_id " . guiObject.Hwnd
-    )
+    try WinSetTransparent(translucent ? 235 : "Off", window.Hwnd)
+    if window.SetDwmAttribute(20, dark) ; DWMWA_USE_IMMERSIVE_DARK_MODE
+        window.SetDwmAttribute(19, dark) ; Earlier Windows 10 builds
+    mica := window.SetMica(!translucent)
+    caption := dark ? 0x202020 : 0xf3f3f3
+    window.SetDwmAttribute(35, mica ? 0xffffffff : caption) ; DWMWA_CAPTION_COLOR
+    window.Call("appearance", dark, mica)
 }
 
 
@@ -4051,10 +4032,8 @@ ApplyAppearanceToOpenWindows()
     global ResultGui, AboutGui, PrivacyGui, ActiveInputDialog, SettingsDialog
     for window in [ResultGui, AboutGui, PrivacyGui, ScreenTextGui, IsObject(ActiveInputDialog) ? ActiveInputDialog.Gui : 0,
         IsObject(SettingsDialog) ? SettingsDialog.Gui : 0] {
-        if IsObject(window) {
-            ApplyWindowTheme(window)
-            ApplyWindowTransparency(window)
-        }
+        if IsObject(window)
+            ApplyWindowAppearance(window)
     }
 }
 

@@ -94,9 +94,11 @@ globalThis.field = function(id, op, ...args) {
   return "";
 };
 
-globalThis.appearance = function(dark) {
+globalThis.appearance = function(dark, mica) {
   if (dark === "1") document.documentElement.setAttribute("dark", "");
   else document.documentElement.removeAttribute("dark");
+  if (mica === "1") document.documentElement.setAttribute("mica", "");
+  else document.documentElement.removeAttribute("mica");
   return "";
 };
 globalThis.focused = () => Window.this.focus?.closest("[id]")?.id || "";

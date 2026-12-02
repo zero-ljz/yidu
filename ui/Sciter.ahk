@@ -175,6 +175,26 @@ class SciterWindow extends Gui {
 
     Element(id) => SciterElement(this, id)
 
+    SetDwmAttribute(attribute, value) => DllCall("dwmapi\DwmSetWindowAttribute",
+        "Ptr", this.Hwnd, "UInt", attribute, "UInt*", &value, "UInt", 4, "Int")
+
+    SetMica(enabled) {
+        if VerCompare(A_OSVersion, "10.0.22000") < 0
+            return false
+        ; Windows 11 21H2 uses a boolean Mica attribute. From 22H2 use DWMWA_SYSTEMBACKDROP_TYPE.
+        static legacy := VerCompare(A_OSVersion, "10.0.22621") < 0
+        attribute := legacy ? 1029 : 38
+        if enabled && DllCall(Sciter.Fn(21), "Ptr", this.View, "UInt", 6, "UPtr", 1) ; SCITER_TRANSPARENT_WINDOW
+            && this.SetDwmAttribute(attribute, legacy ? 1 : 2) = 0 ; DWMSBT_MAINWINDOW
+            && DllCall("dwmapi\DwmExtendFrameIntoClientArea", "Ptr", this.Hwnd, "Ptr", Buffer(16, 0xff)) = 0
+            return true
+
+        this.SetDwmAttribute(attribute, legacy ? 0 : 1) ; DWMSBT_NONE
+        DllCall("dwmapi\DwmExtendFrameIntoClientArea", "Ptr", this.Hwnd, "Ptr", Buffer(16, 0))
+        DllCall(Sciter.Fn(21), "Ptr", this.View, "UInt", 6, "UPtr", 0)
+        return false
+    }
+
     RefreshView() {
         Sciter.SizeView(this.Hwnd, this.View)
         DllCall(Sciter.Fn(19), "Ptr", this.View) ; SciterUpdateWindow commits pending DOM layout.

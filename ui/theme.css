@@ -18,6 +18,7 @@ html[dark] {
   var(on-accent): #003047; var(tint): #263d49; var(thumb): #999999; var(danger): #ff99a4;
 }
 body { margin: 0; flow: vertical; size: *; overflow: hidden; background: var(canvas); }
+html[mica], html[mica] > body { background: transparent; }
 [hidden] { display: none !important; }
 
 button[data-action], select {

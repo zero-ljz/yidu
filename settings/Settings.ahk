@@ -55,10 +55,9 @@ ShowSettings(page := 1, *)
         OnMessage(0x0006, HandleSettingsActivation)
         OnMessage(0x0100, HandleSettingsPageKeyDown)
         SelectSettingsPage(dialog, page)
-        ApplyWindowTheme(window)
+        ApplyWindowAppearance(window)
         window.Show("w460 h400")
         window.Element("tab" page).Focus()
-        ApplyWindowTransparency(window)
     } catch {
         CloseSettings(dialog)
         throw
