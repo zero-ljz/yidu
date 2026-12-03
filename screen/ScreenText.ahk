@@ -33,6 +33,12 @@ ReadScreenTextAtPoint(point) {
         ; UIA hit tests and text ranges use the same physical point as the popup.
         previous := DllCall("SetThreadDpiAwarenessContext", "Ptr", -3, "Ptr")
         try {
+            if window && WinGetClass(window) = "Chrome_WidgetWin_1" && WinGetProcessName(window) = "msedge.exe" {
+                try {
+                    if capture := ReadEdgeTabAtPoint(window, point)
+                        return capture
+                }
+            }
             element := ScreenTextElementAt(point)
             if capture := ReadScreenTextElement(element, point, true)
                 return capture
@@ -43,6 +49,43 @@ ReadScreenTextAtPoint(point) {
     return {Text: "", ReadFullText: 0}
 }
 
+ReadEdgeTabAtPoint(window, point) {
+    ; A renderer HWND can overlap Edge's vertical tab strip and send UIA to an
+    ; unrelated document. The browser's own MSAA hit test sees its native tabs.
+    ; Retain oleacc for the lifetime of the COM objects it returns.
+    static oleacc := DllCall("LoadLibraryExW", "Str", "oleacc.dll", "Ptr", 0, "UInt", 0x800, "Ptr")
+    static fromWindow := DllCall("GetProcAddress", "Ptr", oleacc, "AStr", "AccessibleObjectFromWindow", "Ptr")
+    static iid := Buffer(16, 0)
+    if !NumGet(iid, "UInt")
+        DllCall("ole32\IIDFromString", "Str", "{618736E0-3C3D-11CF-810C-00AA00389B71}", "Ptr", iid, "HRESULT")
+    DllCall(fromWindow, "Ptr", window, "UInt", 0xfffffffc, ; OBJID_CLIENT
+        "Ptr", iid, "Ptr*", &ptr := 0, "HRESULT")
+    if !ptr
+        return 0
+    browser := ComValue(9, ptr, 1)
+    hit := browser.accHitTest((point << 32) >> 32, point >> 32)
+    if !IsObject(hit)
+        return 0
+    role := hit.accRole(0)
+    if role = 0x25 ; ROLE_SYSTEM_PAGETAB
+        tab := hit
+    else {
+        if !(role = 0x10 || role = 0x28 || role = 0x29 || role = 0x2b) ; Client, Graphic, StaticText, PushButton
+            return 0
+        tab := hit.accParent
+        if !IsObject(tab) || tab.accRole(0) != 0x25
+            return 0
+    }
+    if (hit.accState(0) | tab.accState(0)) & 0x20000000 ; STATE_SYSTEM_PROTECTED
+        return {Text: "", ReadFullText: 0}
+    ; The title label has the displayed caption. The tab's accessible name
+    ; also identifies the row when the pointer is on its icon or padding.
+    text := (role = 0x29 || role = 0x2b) ? hit.accName(0) : ""
+    if text = ""
+        text := tab.accName(0)
+    return text != "" ? {Text: NormalizeScreenText(text), ReadFullText: 0} : 0
+}
+
 ScreenTextWindowAt(point) {
     previous := DllCall("SetThreadDpiAwarenessContext", "Ptr", -3, "Ptr")
     try hwnd := DllCall("WindowFromPoint", "Int64", point, "Ptr")
@@ -50,7 +93,7 @@ ScreenTextWindowAt(point) {
     return DllCall("GetAncestor", "Ptr", hwnd, "UInt", 2, "Ptr") ; GA_ROOT
 }
 
-ReadScreenTextElement(element, point, checkWebLayout := false) {
+ReadScreenTextElement(element, point, checkLayout := false) {
     capture := {Text: "", ReadFullText: 0}
     ComCall(35, element, "Int*", &password := 0) ; get_CurrentIsPassword
     if password
@@ -92,8 +135,8 @@ ReadScreenTextElement(element, point, checkWebLayout := false) {
     }
     if capture.Text != ""
         return capture
-    if checkWebLayout && (controlType = 50006 || controlType = 50020 || controlType = 50025 || controlType = 50026)
-        return ReadScreenTextWebLayout(element, controlType, point)
+    if checkLayout && (controlType = 50006 || controlType = 50020 || controlType = 50025 || controlType = 50026)
+        return ReadScreenTextLayout(element, controlType, point)
     return 0
 }
 
@@ -107,7 +150,20 @@ ScreenTextRelative(element, method) {
     return ptr ? ComValue(13, ptr, 1) : 0
 }
 
-ReadScreenTextWebLayout(element, controlType, point) {
+ReadScreenTextLayout(element, controlType, point) {
+    rect := Buffer(16)
+    ; An unnamed image can be the visible icon of a named button (e.g. the notification area).
+    if controlType = 50006 {
+        parent := ScreenTextRelative(element, 3)
+        if parent {
+            ComCall(21, parent, "Int*", &parentType := 0)
+            if parentType = 50000 {
+                ComCall(43, parent, "Ptr", rect)
+                if DllCall("PtInRect", "Ptr", rect, "Int64", point)
+                    return ReadScreenTextElement(parent, point)
+            }
+        }
+    }
     ComCall(40, element, "Ptr*", &framework := 0) ; get_CurrentFrameworkId
     try {
         if !framework || StrGet(framework, "UTF-16") != "Chrome"
@@ -116,7 +172,6 @@ ReadScreenTextWebLayout(element, controlType, point) {
 
     ; Chromium can hit a decorative child of a link/button or a transparent
     ; layer over a text node. Stay within the local group and the original point.
-    rect := Buffer(16)
     Loop 3 {
         if controlType = 50000 || controlType = 50005 ; Button or Hyperlink
             return ReadScreenTextElement(element, point)
